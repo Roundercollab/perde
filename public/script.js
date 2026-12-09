@@ -1,3 +1,12 @@
+// Storage may be unavailable when the browser blocks site data.
+function readPreference(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function savePreference(key, value) {
+  try { localStorage.setItem(key, value); } catch {}
+}
+
 let videoPlayer = document.getElementById("video-player");
 const videoUrlInput = document.getElementById("video-url");
 const loadVideoBtn = document.getElementById("load-video");
@@ -90,6 +99,7 @@ function leaveRoom() {
   cameraLayout.clear();
   renderPlaylist([]);
   deviceSession++;
+  cameraRequest = null;
   setPresenter(null);
   deviceSelect.disabled = qualitySelect.disabled = cameraBtn.disabled = false;
   pageLookup?.abort();
@@ -682,7 +692,7 @@ const CHAT_MIN_WIDTH = 220;
 const CHAT_MAX_WIDTH = 640;
 
 (function restoreChatWidth() {
-  const saved = parseInt(localStorage.getItem(CHAT_WIDTH_STORAGE_KEY), 10);
+  const saved = parseInt(readPreference(CHAT_WIDTH_STORAGE_KEY), 10);
   if (saved && saved >= CHAT_MIN_WIDTH && saved <= CHAT_MAX_WIDTH) {
     chatPanel.style.setProperty("--chat-width", saved + "px");
   }
@@ -719,7 +729,7 @@ function endChatResize(e) {
   chatResizeHandle.classList.remove("dragging");
 
   const width = Math.round(chatPanel.getBoundingClientRect().width);
-  localStorage.setItem(CHAT_WIDTH_STORAGE_KEY, width);
+  savePreference(CHAT_WIDTH_STORAGE_KEY, width);
 }
 
 chatResizeHandle.addEventListener("pointerup", endChatResize);
@@ -853,9 +863,9 @@ function shouldInitiateTo(peerId) {
 }
 
 const micMode = document.getElementById("mic-mode");
-micMode.value = localStorage.getItem("perde-mic-mode") === "ptt" ? "ptt" : "open";
+micMode.value = readPreference("perde-mic-mode") === "ptt" ? "ptt" : "open";
 micMode.onchange = () => {
-  localStorage.setItem("perde-mic-mode", micMode.value);
+  savePreference("perde-mic-mode", micMode.value);
   if (!localStream) return;
   stopTalking();
   localStream.getAudioTracks()[0].enabled = micMode.value === "open";
@@ -1260,9 +1270,9 @@ let frameTimer;
 
 const cameraFlip = document.getElementById("camera-flip");
 const flippedCameras = new Set();
-cameraFlip.checked = localStorage.getItem("perde-camera-flip") === "on";
+cameraFlip.checked = readPreference("perde-camera-flip") === "on";
 cameraFlip.onchange = () => {
-  localStorage.setItem("perde-camera-flip", cameraFlip.checked ? "on" : "off");
+  savePreference("perde-camera-flip", cameraFlip.checked ? "on" : "off");
   renderCamera(myClientId);
   announceCamera();
 };
@@ -1328,6 +1338,7 @@ const activeMics = new Set();
 const cameraTiles = new Map();
 let deviceSession = 0;
 let cameraTrack = null;
+let cameraRequest = null;
 
 const shareTab = document.getElementById("share-tab");
 const shareAudio = document.getElementById("share-audio");
@@ -1570,36 +1581,48 @@ navigator.mediaDevices?.addEventListener?.("devicechange", refreshDevices);
 cameraSize.oninput = () => cameraStrip.style.setProperty("--camera-size", cameraSize.value + "px");
 deviceSelect.onchange = qualitySelect.onchange = () => { if (cameraTrack) openCamera(); };
 cameraBtn.addEventListener("click", () => {
-  if (cameraTrack) { disableCamera(); showCameraStatus(""); }
+  if (cameraRequest) {
+    cameraRequest = null;
+    deviceSelect.disabled = qualitySelect.disabled = false;
+    cameraBtn.textContent = cameraTrack ? "Kamera kapat" : "Kamera aç";
+    showCameraStatus("Kamera isteği iptal edildi.");
+  } else if (cameraTrack) { disableCamera(); showCameraStatus(""); }
   else openCamera();
 });
 
 async function openCamera() {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    showCameraStatus("Kamera için siteyi HTTPS üzerinden, Chrome veya Safari gibi bir tarayıcıda aç.");
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    showCameraStatus("Kamera için Perde’nin HTTPS adresini doğrudan Chrome veya Firefox’ta aç.");
     return;
   }
-  const session = deviceSession;
-  deviceSelect.disabled = qualitySelect.disabled = cameraBtn.disabled = true;
-  showCameraStatus("Kamera açılıyor. Tarayıcı izin isterse kameraya izin ver.");
+  const policy = document.permissionsPolicy || document.featurePolicy;
+  if (policy?.allowsFeature?.("camera") === false) {
+    showCameraStatus("Bu sayfanın kamera erişimi kısıtlı. Perde’yi kendi sekmesinde açıp tekrar dene.");
+    return;
+  }
+  const request = {};
+  cameraRequest = request;
+  deviceSelect.disabled = qualitySelect.disabled = true;
+  cameraBtn.textContent = "İsteği iptal et";
+  showCameraStatus("Tarayıcının kamera izni sorusunu yanıtla. Soruyu göremiyorsan adres çubuğundaki kamera veya site izinleri simgesine bak.");
   try {
     const height = Number(qualitySelect.value);
     const constraints = { height: { ideal: height }, width: { ideal: Math.round(height * 4 / 3) } };
     if (deviceSelect.value) constraints.deviceId = { exact: deviceSelect.value };
     if (cameraTrack && deviceSelect.value === cameraTrack.getSettings().deviceId) {
       await cameraTrack.applyConstraints({ height: constraints.height, width: constraints.width });
-      if (session === deviceSession) showCameraStatus("");
+      if (cameraRequest === request) showCameraStatus("");
       return;
     }
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ video: constraints }); }
     catch (error) {
-      if (!cameraTrack || error.name !== "NotReadableError" || session !== deviceSession) throw error;
+      if (!cameraTrack || error.name !== "NotReadableError" || cameraRequest !== request) throw error;
       disableCamera();
       stream = await navigator.mediaDevices.getUserMedia({ video: constraints });
     }
     const track = stream.getVideoTracks()[0];
-    if (session !== deviceSession) {
+    if (cameraRequest !== request) {
       track.stop();
       return;
     }
@@ -1612,23 +1635,36 @@ async function openCamera() {
     };
     updateCamera();
     showCameraStatus("");
-    await refreshDevices();
+    void refreshDevices();
   } catch (error) {
     const messages = {
-      NotAllowedError: "Kamera izni kapalı. Adres çubuğundaki site izinlerinden kameraya izin ver ve cihazının kamera gizlilik ayarını kontrol et.",
+      NotAllowedError: /Firefox/i.test(navigator.userAgent)
+        ? "Firefox’ta adres çubuğundaki site izinlerini aç. Kamera engelini kaldırıp Kamera aç’a tekrar bas. Engel görünmüyorsa cihaz ayarlarında Firefox’un kamera erişimini kontrol et."
+        : "Adres çubuğundaki site ayarlarında Kamera için İzin ver’i seç. Tarayıcı isterse sayfayı yenile. Cihaz ayarlarında tarayıcının kamera erişimini de kontrol et.",
       NotFoundError: "Tarayıcı kamera bulamadı. Cihazı bağla ve Kamera ayarları bölümünden seç.",
       NotReadableError: "Kamera kullanımda olabilir. Kamerayı kullanan diğer uygulamayı kapatıp tekrar dene.",
       OverconstrainedError: "Seçilen kamera veya kalite kullanılamıyor. Varsayılan kamerayı ya da daha düşük kaliteyi seç."
     };
-    if (session === deviceSession) showCameraStatus(messages[error.name] || "Kamera açılamadı (" + error.name + ").");
+    if (cameraRequest === request) {
+      if (deviceSelect.value && (error.name === "NotFoundError" || error.name === "OverconstrainedError") && !cameraTrack) {
+        deviceSelect.value = "";
+        showCameraStatus("Seçili kamera kullanılamıyor. Varsayılan kamerayı denemek için Kamera aç’a tekrar bas.");
+      } else {
+        showCameraStatus(messages[error.name] || "Kamera açılamadı (" + error.name + ").");
+      }
+    }
   } finally {
-    if (session === deviceSession) deviceSelect.disabled = qualitySelect.disabled = cameraBtn.disabled = false;
+    if (cameraRequest === request) {
+      cameraRequest = null;
+      deviceSelect.disabled = qualitySelect.disabled = false;
+      cameraBtn.textContent = cameraTrack ? "Kamera kapat" : "Kamera aç";
+    }
   }
 }
 
 const noiseOption = document.getElementById("mic-noise");
 const supportsNoise = Boolean(navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression);
-noiseOption.checked = supportsNoise && localStorage.getItem("perde-noise") !== "off";
+noiseOption.checked = supportsNoise && readPreference("perde-noise") !== "off";
 noiseOption.disabled = !supportsNoise;
 if (!supportsNoise) noiseOption.parentElement.title = "Bu tarayıcı mikrofon gürültü azaltma ayarı sunmuyor.";
 noiseOption.onchange = async () => {
@@ -1657,7 +1693,7 @@ noiseOption.onchange = async () => {
         track.stop();
       }
     }
-    localStorage.setItem("perde-noise", wanted ? "on" : "off");
+    savePreference("perde-noise", wanted ? "on" : "off");
   } catch {
     noiseOption.checked = track?.getSettings().noiseSuppression ?? !wanted;
     appendMessage({system: true, text: "Bu mikrofon seçilen gürültü azaltma ayarını uygulayamadı."});
@@ -1733,7 +1769,7 @@ if (!navigator.mediaDevices?.getUserMedia) {
 // ---------- Bas-konuş (push-to-talk) ----------
 
 const PTT_KEY_STORAGE_KEY = "perde-ptt-key";
-let pttKey = localStorage.getItem(PTT_KEY_STORAGE_KEY) || "Space";
+let pttKey = readPreference(PTT_KEY_STORAGE_KEY) || "Space";
 let isRebindingPtt = false;
 
 function friendlyKeyName(code) {
@@ -1822,7 +1858,7 @@ pttRebindBtn.addEventListener("click", () => {
       pttKeyLabel.textContent = prevLabel;
     } else {
       pttKey = e.code;
-      localStorage.setItem(PTT_KEY_STORAGE_KEY, pttKey);
+      savePreference(PTT_KEY_STORAGE_KEY, pttKey);
       renderPttKeyLabel();
     }
     isRebindingPtt = false;
