@@ -79,6 +79,7 @@
         <div class="camera-options">
           <label>Kamera <select id="camera-device"><option value="">Varsayılan kamera</option></select></label>
           <label>Görüntü kalitesi <select id="camera-quality"><option value="240">240p</option><option value="480" selected>480p</option><option value="720">720p</option></select></label>
+          <label><input type="checkbox" id="camera-flip"> Ters kamera görüntüsünü düzelt</label>
           <label>Kamera kutusu <input id="camera-size" type="range" min="88" max="320" value="152"></label>
           <button type="button" id="reset-cameras">Kamera yerleşimini sıfırla</button>
         </div>
@@ -162,6 +163,10 @@
             <!-- Original by @noxaasht: https://commons.wikimedia.org/wiki/File:Tung_tung_tung_sahur.webp -->
             <button type="button" data-emoji="sahur-og" title="Tung Tung Tung Sahur · Orijinal" aria-label="Orijinal Sahur"><span class="sahur-photo"></span></button>
             <button type="button" data-emoji="sahur-yk" title="Sahur · Yakın bakış" aria-label="Sahur yakın bakış"><span class="sahur-photo close-up"></span></button>
+            <!-- Source images: brainrotsounds.theapptor.com and Know Your Meme (Mateo O Algo). -->
+            <button type="button" data-emoji="lirili" title="Lirilì Larilà" aria-label="Lirilì Larilà"><img class="brainrot" src="lirili.webp" alt=""></button>
+            <button type="button" data-emoji="mateo" title="Mateo O Algo" aria-label="Mateo O Algo"><img class="brainrot" src="mateo.webp" alt=""></button>
+            <button type="button" data-emoji="balcap" title="Ballerina Cappuccina" aria-label="Ballerina Cappuccina"><img class="brainrot" src="ballerina.webp" alt=""></button>
             <button type="button" data-emoji="🦖" title="Dinozor">🦖</button>
             <button type="button" data-emoji="👹" title="Dev">👹</button>
             <button type="button" data-emoji="🧌" title="Trol">🧌</button>
@@ -185,6 +190,13 @@
   <div class="voice-audio-layer" id="voice-audio-layer" aria-hidden="true" hidden></div>
 
   <!-- Odaya giriş formu: native prompt() yerine temaya uygun modal -->
+  <dialog id="love-welcome" aria-labelledby="love-message">
+    <button type="button" id="love-dismiss" autofocus>
+      <span id="love-hearts" aria-hidden="true"></span>
+      <strong id="love-message">emonzi seni çok seviyor</strong>
+      <span class="love-hint">Devam etmek için ekrana dokun</span>
+    </button>
+  </dialog>
   <div class="join-overlay" id="join-overlay">
     <form class="join-card" id="join-form">
       <span class="join-wordmark">Perde</span>

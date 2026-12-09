@@ -122,7 +122,7 @@ wss.on("connection", (ws) => {
         playlist: room.playlist,
         microphones: [...room.users.values()].filter(user => user.mic).map(({id, name}) => ({id, name})),
         presenter: room.presenter || null,
-        cameras: [...room.users.values()].filter(user => user.camera).map(({id, name}) => ({id, name})),
+        cameras: [...room.users.values()].filter(user => user.camera).map(({id, name, flip}) => ({id, name, flip})),
         turn: process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_PASSWORD ? {
           urls: process.env.TURN_URL.split(","), username: process.env.TURN_USERNAME, credential: process.env.TURN_PASSWORD
         } : null
@@ -324,8 +324,9 @@ wss.on("connection", (ws) => {
     if (message.type === "camera-state") {
       const user = room.users.get(ws);
       user.camera = message.active === true;
+      user.flip = message.flip === true;
       if (!user.camera) user.viewers.clear();
-      broadcast(room, { type: "camera-state", id: clientId, name, active: user.camera }, ws);
+      broadcast(room, { type: "camera-state", id: clientId, name, active: user.camera, flip: user.flip }, ws);
       return;
     }
 

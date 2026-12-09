@@ -42,12 +42,32 @@ let seekStartTime = null; // Bir sarma işlemi başladığındaki zaman
 
 // ---------- Odaya giriş (native prompt() yerine temalı modal) ----------
 
+const loveWelcome = document.getElementById("love-welcome");
+let welcomePending = false;
+function showWelcome() {
+  const hearts = document.getElementById("love-hearts");
+  hearts.replaceChildren();
+  for (let i = 0; i < 48; i++) {
+    const heart = document.createElement("i");
+    heart.textContent = "♥";
+    heart.style.left = ((i % 8 + Math.random()) / 8 * 100) + "%";
+    heart.style.top = ((Math.floor(i / 8) + Math.random()) / 6 * 100) + "%";
+    heart.style.setProperty("--size", (14 + Math.random() * 34) + "px");
+    heart.style.animationDelay = (-Math.random() * 4) + "s";
+    hearts.appendChild(heart);
+  }
+  loveWelcome.showModal();
+}
+document.getElementById("love-dismiss").onclick = () => loveWelcome.close();
+loveWelcome.addEventListener("close", () => document.getElementById("love-hearts").replaceChildren());
+loveWelcome.addEventListener("keydown", event => event.stopPropagation());
 joinForm.addEventListener("submit", (e) => {
   e.preventDefault();
   const name = joinNameInput.value.trim().slice(0, 20) || "Misafir";
   const room = joinRoomInput.value.trim().slice(0, 30);
   if (!room) return;
 
+  welcomePending = true;
   userName = name;
   roomCode = room.toUpperCase();
   roomPillCode.textContent = roomCode;
@@ -61,6 +81,8 @@ joinForm.addEventListener("submit", (e) => {
 // ---------- Odadan çıkış (ana menüye dön) ----------
 
 function leaveRoom() {
+  welcomePending = false;
+  if (loveWelcome.open) loveWelcome.close();
   if (renameVideo.open) renameVideo.close();
   peerVolumes.clear();
   clearTimeout(reconnectTimer);
@@ -158,14 +180,15 @@ function connectSocket() {
     if (data.type === "mic-audio") playRoomAudio(data.from, data.pcm);
     if (data.type === "playlist") renderPlaylist(data.items);
     if (data.type === "joined") {
+      if (welcomePending && roomCode) { welcomePending = false; showWelcome(); }
       renderPlaylist(data.playlist || []);
       for (const mic of data.microphones || []) remoteMic(mic.id, mic.name, true);
       sendRoom({type: "mic-state", active: Boolean(localStream)});
       setPresenter(data.presenter || null);
-      for (const camera of data.cameras || []) setRemoteCamera(camera.id, camera.name, true);
+      for (const camera of data.cameras || []) setRemoteCamera(camera.id, camera.name, true, camera.flip);
       announceCamera();
     }
-    if (data.type === "camera-state") setRemoteCamera(data.id, data.name, data.active);
+    if (data.type === "camera-state") setRemoteCamera(data.id, data.name, data.active, data.flip);
     if (data.type === "camera-relay") setCameraRelay(data.active);
     if (data.type === "camera-frame" && cameraReceivers.get(data.from)?.subscribed) {
       const image = cameraTiles.get(data.from)?.querySelector("img");
@@ -618,8 +641,8 @@ chatToggleBtn.addEventListener("click", () => {
 function spawnEmote(emoji) {
   const el = document.createElement("span");
   el.className = "flying-emote";
-  if (emoji === "sahur") {
-    el.appendChild(emoteBar.querySelector('[data-emoji="sahur"] img').cloneNode());
+  if (["sahur", "lirili", "mateo", "balcap"].includes(emoji)) {
+    el.appendChild(emoteBar.querySelector('[data-emoji="' + emoji + '"] img').cloneNode());
   } else if (emoji === "sahur-og" || emoji === "sahur-yk") {
     el.appendChild(emoteBar.querySelector('[data-emoji="' + emoji + '"] span').cloneNode());
   } else {
@@ -1235,8 +1258,16 @@ const cameraReceivers = new Map();
 const relayCanvas = document.createElement("canvas");
 let frameTimer;
 
+const cameraFlip = document.getElementById("camera-flip");
+const flippedCameras = new Set();
+cameraFlip.checked = localStorage.getItem("perde-camera-flip") === "on";
+cameraFlip.onchange = () => {
+  localStorage.setItem("perde-camera-flip", cameraFlip.checked ? "on" : "off");
+  renderCamera(myClientId);
+  announceCamera();
+};
 function announceCamera() {
-  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "camera-state", active: Boolean(cameraTrack) }));
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "camera-state", active: Boolean(cameraTrack), flip: cameraFlip.checked }));
 }
 
 function setCameraRelay(active) {
@@ -1259,7 +1290,9 @@ function setCameraRelay(active) {
   }, 160);
 }
 
-function setRemoteCamera(id, name, active) {
+function setRemoteCamera(id, name, active, flip = false) {
+  if (active && flip) flippedCameras.add(id);
+  else flippedCameras.delete(id);
   if (active) {
     visibleCameras.add(id);
     voicePeerNames.set(id, name);
@@ -1478,6 +1511,7 @@ function renderCamera(id) {
     cameraTiles.set(id, tile);
     cameraStrip.appendChild(tile);
   }
+  tile.classList.toggle("correct-orientation", local ? cameraFlip.checked : flippedCameras.has(id));
   const video = tile.querySelector("video");
   if (!track) {
     video.srcObject = null;
