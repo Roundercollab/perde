@@ -1241,16 +1241,30 @@ function teardownAllVoicePeers() {
   renderVoiceRoster();
 }
 
+async function accessErrorHint(kind) {
+  const policy = document.permissionsPolicy || document.featurePolicy;
+  if (policy?.allowsFeature?.(kind) === false || window.self !== window.top) {
+    return "Perde’yi doğrudan kendi sekmesinde açıp tekrar dene.";
+  }
+  let granted = false;
+  try { granted = (await navigator.permissions.query({name: kind})).state === "granted"; } catch {}
+  const label = kind === "camera" ? "Kamera" : "Mikrofon";
+  const steps = /Windows/i.test(navigator.userAgent)
+    ? "Windows Ayarlar’da “" + label + " gizlilik ayarları”nı aç. Cihaz erişimini ve masaüstü uygulamalarının erişimini kontrol et."
+    : "Cihazın gizlilik ayarlarında tarayıcının " + label.toLowerCase() + " erişimini kontrol et.";
+  return (granted ? "Tarayıcı site iznini açık gösteriyor. " : "Adres çubuğundaki site izinlerini kontrol et. ") + steps;
+}
+
 function micErrorMessage(err) {
   const name = err && err.name;
   if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-    return "Mikrofon izni reddedildi. Tarayıcının adres çubuğundaki kilit/site ayarları simgesinden mikrofona izin verip tekrar deneyin.";
+    return accessErrorHint("microphone");
   }
   if (name === "NotFoundError" || name === "DevicesNotFoundError") {
     return "Mikrofon bulunamadı. Bir mikrofonun takılı/etkin olduğundan emin olun.";
   }
   if (name === "NotReadableError" || name === "TrackStartError") {
-    return "Mikrofona ulaşılamıyor — muhtemelen başka bir uygulama (Zoom, Discord, Teams vb.) kullanıyor.";
+    return "Tarayıcı mikrofondan ses alamadı. Cihaz ayarlarında seçilen mikrofonu kontrol et.";
   }
   if (name === "SecurityError") {
     return "Güvenlik kısıtlaması: site HTTPS (veya localhost) üzerinden açılmalı, mikrofon aksi halde çalışmaz.";
@@ -1590,6 +1604,33 @@ cameraBtn.addEventListener("click", () => {
   else openCamera();
 });
 
+// Start with the device's native format. Apply optional preferences to the live track.
+async function startInput(kind, deviceId, preferences, current) {
+  const options = { [kind]: deviceId ? { deviceId: { exact: deviceId } } : true };
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(options);
+  } catch (error) {
+    if (!["NotReadableError", "AbortError", "TrackStartError"].includes(error.name)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 450));
+    if (!current()) throw error;
+    stream = await navigator.mediaDevices.getUserMedia(options);
+  }
+  const track = stream.getTracks()[0];
+  if (current() && preferences) {
+    try { await track.applyConstraints(preferences); } catch { /* Keep the device's working format. */ }
+  }
+  if (!current()) {
+    stream.getTracks().forEach(t => t.stop());
+    throw new DOMException("İstek sona erdi", "AbortError");
+  }
+  return stream;
+}
+
+function inputErrorDetail(error) {
+  return [error.name, error.message].filter(Boolean).join(" · ");
+}
+
 async function openCamera() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     showCameraStatus("Kamera için Perde’nin HTTPS adresini doğrudan Chrome veya Firefox’ta aç.");
@@ -1608,18 +1649,18 @@ async function openCamera() {
   try {
     const height = Number(qualitySelect.value);
     const constraints = { height: { ideal: height }, width: { ideal: Math.round(height * 4 / 3) } };
-    if (deviceSelect.value) constraints.deviceId = { exact: deviceSelect.value };
+    const deviceId = deviceSelect.value;
     if (cameraTrack && deviceSelect.value === cameraTrack.getSettings().deviceId) {
       await cameraTrack.applyConstraints({ height: constraints.height, width: constraints.width });
       if (cameraRequest === request) showCameraStatus("");
       return;
     }
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ video: constraints }); }
+    try { stream = await startInput("video", deviceId, constraints, () => cameraRequest === request); }
     catch (error) {
       if (!cameraTrack || error.name !== "NotReadableError" || cameraRequest !== request) throw error;
       disableCamera();
-      stream = await navigator.mediaDevices.getUserMedia({ video: constraints });
+      stream = await startInput("video", deviceId, constraints, () => cameraRequest === request);
     }
     const track = stream.getVideoTracks()[0];
     if (cameraRequest !== request) {
@@ -1638,19 +1679,17 @@ async function openCamera() {
     void refreshDevices();
   } catch (error) {
     const messages = {
-      NotAllowedError: /Firefox/i.test(navigator.userAgent)
-        ? "Firefox’ta adres çubuğundaki site izinlerini aç. Kamera engelini kaldırıp Kamera aç’a tekrar bas. Engel görünmüyorsa cihaz ayarlarında Firefox’un kamera erişimini kontrol et."
-        : "Adres çubuğundaki site ayarlarında Kamera için İzin ver’i seç. Tarayıcı isterse sayfayı yenile. Cihaz ayarlarında tarayıcının kamera erişimini de kontrol et.",
       NotFoundError: "Tarayıcı kamera bulamadı. Cihazı bağla ve Kamera ayarları bölümünden seç.",
-      NotReadableError: "Kamera kullanımda olabilir. Kamerayı kullanan diğer uygulamayı kapatıp tekrar dene.",
+      NotReadableError: "Tarayıcı seçilen kameradan görüntü alamadı. Kamera ayarlarında doğru cihazın seçili olduğunu kontrol et.",
       OverconstrainedError: "Seçilen kamera veya kalite kullanılamıyor. Varsayılan kamerayı ya da daha düşük kaliteyi seç."
     };
+    if (error.name === "NotAllowedError") messages.NotAllowedError = await accessErrorHint("camera");
     if (cameraRequest === request) {
       if (deviceSelect.value && (error.name === "NotFoundError" || error.name === "OverconstrainedError") && !cameraTrack) {
         deviceSelect.value = "";
         showCameraStatus("Seçili kamera kullanılamıyor. Varsayılan kamerayı denemek için Kamera aç’a tekrar bas.");
       } else {
-        showCameraStatus(messages[error.name] || "Kamera açılamadı (" + error.name + ").");
+        showCameraStatus((messages[error.name] || "Kamera açılamadı.") + " (" + inputErrorDetail(error) + ")");
       }
     }
   } finally {
@@ -1706,8 +1745,8 @@ async function enableMic() {
 
   try {
     noiseOption.disabled = true;
-    const audio = supportsNoise ? {noiseSuppression: {ideal: noiseOption.checked}} : true;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio });
+    const preferences = supportsNoise ? {noiseSuppression: {ideal: noiseOption.checked}} : null;
+    const stream = await startInput("audio", "", preferences, () => session === deviceSession);
     if (session !== deviceSession) {
       stream.getTracks().forEach(track => track.stop());
       return;
@@ -1717,8 +1756,10 @@ async function enableMic() {
     if (supportsNoise && typeof applied === "boolean") noiseOption.checked = applied;
   } catch (err) {
     if (session !== deviceSession) return;
+    const hint = await micErrorMessage(err);
+    if (session !== deviceSession) return;
     setMicState("error");
-    appendMessage({ system: true, text: micErrorMessage(err) });
+    appendMessage({ system: true, text: hint + " (" + inputErrorDetail(err) + ")" });
 
     return;
   } finally { if (session === deviceSession) noiseOption.disabled = !supportsNoise; }
