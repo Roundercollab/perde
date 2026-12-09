@@ -163,7 +163,7 @@ wss.on("connection", (ws) => {
         } catch { return; }
         room.playlist.push(item);
         broadcast(room, {type: "playlist", items: room.playlist});
-        if (room.state || room.presenter) return;
+        if ((room.state && !room.state.finished) || room.presenter) return;
       } else if (message.action === "rename") {
         const entry = room.playlist.find(video => video.id === message.id);
         if (!entry || typeof message.title !== "string") return;
@@ -178,9 +178,15 @@ wss.on("connection", (ws) => {
       } else if (message.action === "play") {
         item = room.playlist.find(entry => entry.id === message.id);
       } else if (message.action === "ended") {
-        if (!room.state || room.state.source !== message.source || (room.state.item || null) !== message.id) return;
+        if (room.presenter || !room.state || room.state.finished || room.state.source !== message.source || (room.state.item || null) !== message.id) return;
         const index = room.playlist.findIndex(entry => entry.id === message.id);
         item = room.playlist[index + 1];
+        if (!item) {
+          const end = Number.isFinite(message.time) ? Math.max(0, message.time) : playbackSnapshot(room).time;
+          room.state = { ...room.state, time: end, playing: false, finished: true, updatedAt: Date.now() };
+          broadcast(room, {type: "state", state: room.state});
+          return;
+        }
       }
       if (!item || room.presenter) return;
       room.state = {source: item.source, item: item.id, time: 0, rate: 1, playing: true, updatedAt: Date.now(), by: clientId};

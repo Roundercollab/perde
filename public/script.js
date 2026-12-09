@@ -208,8 +208,14 @@ function connectSocket() {
       }
     }
     if (data.type === "presenter") setPresenter(data.id);
-    if (data.type === "joined" && data.state) {
-      applyState(data.state);
+    if (data.type === "joined") {
+      if (data.state) applyState(data.state);
+      else if (desiredState) {
+        resetPlayer();
+        theatre.classList.remove("has-video");
+        renderPlaylist();
+        showMediaStatus("");
+      }
     }
 
     if (data.type === "state" || data.type === "snapshot") {
@@ -380,7 +386,7 @@ function syncPlayback() {
   if (!state) return;
   const elapsed = state.playing && state.updatedAt ? Math.max(0, Date.now() - state.updatedAt) / 1000 : 0;
   const time = state.time + elapsed * state.rate;
-  const needsSeek = Math.abs(videoPlayer.currentTime - time) > 1;
+  const needsSeek = Math.abs(videoPlayer.currentTime - time) > (state.playing ? 0.75 : 0.08);
   if (!needsSeek && videoPlayer.playbackRate === state.rate && state.playing === !videoPlayer.paused) return;
   isRemoteUpdate = true;
   clearTimeout(remoteUpdateResetTimer);
@@ -433,14 +439,16 @@ function bindPlayer(player) {
 
   player.addEventListener("play", () => {
     if (player !== videoPlayer) return;
-    if (desiredState?.playing === false) isRemoteUpdate = false;
+    if (desiredState?.playing) return;
+    isRemoteUpdate = false;
     sendState();
     if (!isRemoteUpdate) sendAction("videoyu oynattı");
   });
 
   player.addEventListener("pause", () => {
     if (player !== videoPlayer) return;
-    if (desiredState?.playing === true) isRemoteUpdate = false;
+    if (player.ended || !desiredState?.playing) return;
+    isRemoteUpdate = false;
     sendState();
     if (!isRemoteUpdate) sendAction("videoyu durdurdu");
   });
@@ -462,14 +470,14 @@ function bindPlayer(player) {
 
   player.addEventListener("ratechange", () => {
     if (player !== videoPlayer) return;
-    if (videoPlayer.playbackRate !== desiredState?.rate) isRemoteUpdate = false;
+    if (videoPlayer.playbackRate === desiredState?.rate) return;
+    isRemoteUpdate = false;
     sendState();
     if (!isRemoteUpdate) sendAction(`hızı ${videoPlayer.playbackRate}x yaptı`);
   });
   player.addEventListener("ended", () => {
     if (player !== videoPlayer || !desiredState || presenter) return;
-    sendState();
-    sendRoom({type: "playlist", action: "ended", source: desiredState.source, id: desiredState.item || null});
+    sendRoom({type: "playlist", action: "ended", time: player.currentTime, source: desiredState.source, id: desiredState.item || null});
   });
   player.addEventListener("webkitbeginfullscreen", () => {
     player.webkitExitFullscreen?.();
@@ -517,7 +525,10 @@ function renderPlaylist(items = playlistItems) {
   for (const entry of items) {
     const row = document.createElement("li");
     const play = document.createElement("button");
-    play.textContent = entry.title || entry.source;
+    const source = new URL(entry.source);
+    let filename = source.pathname.split("/").filter(Boolean).pop() || "";
+    try { filename = decodeURIComponent(filename); } catch {}
+    play.textContent = entry.title || (/\.(mp4|webm|m3u8|mov|ogv)$/i.test(filename) ? filename : entry.source);
     play.title = "Oynat · " + entry.source;
     play.disabled = Boolean(presenter);
     play.onclick = () => sendRoom({type: "playlist", action: "play", id: entry.id});
