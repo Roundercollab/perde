@@ -349,15 +349,65 @@ const subtitleLine = document.getElementById("subtitle-line");
 const removeSubtitle = document.getElementById("subtitle-remove");
 let subtitleCues = [];
 let subtitleRead = 0;
+const subtitleSettings = document.getElementById("subtitle-settings");
+const subtitleSize = document.getElementById("subtitle-size");
+const subtitleFont = document.getElementById("subtitle-font");
+const cueMenu = document.getElementById("subtitle-cue");
+const fonts = {system: "system-ui, sans-serif", serif: "Georgia, serif", mono: "monospace"};
+const savedFont = readPreference("perde-subtitle-font");
+subtitleFont.value = Object.hasOwn(fonts, savedFont) ? savedFont : "system";
+subtitleSize.value = readPreference("perde-subtitle-size") || "100";
+function styleSubtitle() {
+  subtitleLine.style.setProperty("--subtitle-scale", subtitleSize.value / 100);
+  subtitleLine.style.fontFamily = fonts[subtitleFont.value];
+  document.getElementById("subtitle-size-label").value = "%" + subtitleSize.value;
+}
+styleSubtitle();
+subtitleSize.oninput = () => { styleSubtitle(); savePreference("perde-subtitle-size", subtitleSize.value); };
+subtitleFont.onchange = () => { styleSubtitle(); savePreference("perde-subtitle-font", subtitleFont.value); };
+
+let subtitleOffset = 0;
+function setSubtitleOffset(seconds) {
+  if (!Number.isFinite(seconds)) return;
+  subtitleOffset = seconds;
+  const value = Math.abs(seconds).toLocaleString("tr-TR", {maximumFractionDigits: 2});
+  document.getElementById("subtitle-offset").value = seconds === 0 ? "Özgün zamanlama" : value + (seconds < 0 ? " sn erken" : " sn geç");
+  updateSubtitle();
+}
+document.getElementById("subtitle-earlier").onclick = () => setSubtitleOffset(subtitleOffset - 0.5);
+document.getElementById("subtitle-later").onclick = () => setSubtitleOffset(subtitleOffset + 0.5);
+document.getElementById("subtitle-reset").onclick = () => setSubtitleOffset(0);
+document.getElementById("subtitle-align").onclick = () => {
+  const now = videoPlayer.currentTime;
+  if (!subtitleCues.length || !Number.isFinite(now)) return;
+  const target = now - subtitleOffset;
+  const cue = cueMenu.value === ""
+    ? subtitleCues.reduce((best, next) => Math.abs(next.start - target) < Math.abs(best.start - target) ? next : best)
+    : subtitleCues[Number(cueMenu.value)];
+  setSubtitleOffset(now - cue.start);
+};
+function populateCueMenu() {
+  const options = document.createDocumentFragment();
+  options.append(new Option("Zamana en yakın replik", ""));
+  subtitleCues.forEach((cue, index) => {
+    const mins = Math.floor(cue.start / 60);
+    const secs = String(Math.floor(cue.start % 60)).padStart(2, "0");
+    options.append(new Option(mins + ":" + secs + " · " + cue.text.replace(/\s+/g, " ").slice(0, 100), index));
+  });
+  cueMenu.replaceChildren(options);
+}
 function clearSubtitle() {
   subtitleRead++;
   subtitleCues = [];
+  subtitleOffset = 0;
+  subtitleSettings.hidden = true;
+  cueMenu.replaceChildren();
   subtitleLine.textContent = "";
   subtitleInput.value = "";
   removeSubtitle.hidden = true;
 }
 function updateSubtitle() {
-  const time = videoPlayer.currentTime;
+  const time = videoPlayer.currentTime - subtitleOffset;
   const text = subtitleCues.filter(cue => cue.start <= time && time < cue.end).map(cue => cue.text).join("\n");
   if (subtitleLine.textContent !== text) subtitleLine.textContent = text;
 }
@@ -382,6 +432,9 @@ subtitleInput.onchange = async () => {
     }
     if (!cues.length) throw Error();
     subtitleCues = cues;
+    populateCueMenu();
+    subtitleSettings.hidden = false;
+    setSubtitleOffset(0);
     removeSubtitle.hidden = false;
     updateSubtitle();
     showMediaStatus("");

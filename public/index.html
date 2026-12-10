@@ -67,6 +67,19 @@
       </div>
 
       <div class="subtitle-tools"><button type="button" id="local-playback" hidden>Film sesini aç</button><label hidden>Ses parçası <select id="film-track"></select></label><label>Altyazı yükle <input id="subtitle-file" type="file" accept=".srt,.vtt"></label><button type="button" id="subtitle-remove" hidden>Altyazıyı kaldır</button></div>
+      <details id="subtitle-settings" hidden>
+        <summary>Altyazı ayarları</summary>
+        <div class="subtitle-settings-body">
+          <label>Yazı boyutu <input id="subtitle-size" type="range" min="70" max="200" step="5" value="100"><output for="subtitle-size" id="subtitle-size-label">%100</output></label>
+          <label>Yazı tipi <select id="subtitle-font"><option value="system">Sistem</option><option value="serif">Serif</option><option value="mono">Eş aralıklı</option></select></label>
+          <div class="subtitle-timing">
+            <label>Replik <select id="subtitle-cue"><option value="">Zamana en yakın replik</option></select></label>
+            <button type="button" id="subtitle-align">Şimdi hizala</button>
+          </div>
+          <p>Repliğin ilk kelimesini duyduğunda hizala. Fark büyükse önce doğru repliği listeden seç.</p>
+          <div class="subtitle-timing"><button type="button" id="subtitle-earlier">0,5 sn erken</button><button type="button" id="subtitle-later">0,5 sn geç</button><button type="button" id="subtitle-reset">Zamanlamayı sıfırla</button><output id="subtitle-offset" aria-live="polite"></output></div>
+        </div>
+      </details>
       <p id="media-status" role="status" hidden></p>
       <div class="room-tools">
         <details id="playlist"><summary>Oynatma listesi <span id="queue-count">0</span></summary><ol id="queue-items"></ol></details>

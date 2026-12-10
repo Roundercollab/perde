@@ -932,9 +932,19 @@ summary::-webkit-details-marker { display: none; }
 .subtitle-tools { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; font-size:.85rem; color:var(--text-mid); }
 .subtitle-tools input { max-width:100%; }
 .subtitle-tools input::file-selector-button, #subtitle-remove { background:var(--panel-raised); color:var(--text-hi); border:1px solid var(--line); border-radius:.4rem; padding:.35rem .6rem; cursor:pointer; }
-#subtitle-line { position:absolute; bottom:15%; left:50%; transform:translateX(-50%); max-width:92%; width:max-content; white-space:pre-line; text-align:center; pointer-events:none; z-index:3; color:white; background:#111c; padding:.18em .45em; font-size:clamp(.9rem,2vw,1.65rem); }
+#subtitle-line { position:absolute; bottom:15%; left:50%; transform:translateX(-50%); max-width:92%; width:max-content; white-space:pre-line; text-align:center; pointer-events:none; z-index:3; color:white; background:#111c; padding:.18em .45em; font-size:calc(clamp(.9rem,2vw,1.65rem) * var(--subtitle-scale, 1)); }
 #subtitle-line:empty, .presenting #subtitle-line { display:none; }
 
 #room-transport[hidden] { display: none; }
 
 #local-playback, #film-track { color:var(--text-hi); background:var(--panel-raised); border:1px solid var(--line); border-radius:.4rem; padding:.35rem .6rem; }
+
+#subtitle-settings { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:.55rem .85rem; color:var(--text-mid); font-size:.9rem; }
+#subtitle-settings summary { cursor:pointer; color:var(--text-hi); font-weight:600; }
+.subtitle-settings-body, .subtitle-timing { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem .85rem; min-width:0; }
+.subtitle-settings-body { margin-top:.75rem; }
+.subtitle-settings-body label { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; min-width:0; max-width:100%; }
+.subtitle-settings-body p, .subtitle-timing { flex-basis:100%; margin:0; }
+.subtitle-settings-body select, .subtitle-settings-body button { max-width:100%; padding:.35rem .55rem; background:var(--panel-raised); color:var(--text-hi); border:1px solid var(--line); border-radius:.4rem; }
+#subtitle-cue { width:min(56vw,28rem); }
+#subtitle-size { accent-color:var(--marquee); }
