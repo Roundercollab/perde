@@ -266,6 +266,8 @@ let playbackCommand = 0;
 let awaitingPlaybackAck = 0;
 let serverAcksPlayback = false;
 let remoteSeekTarget = null;
+let hlsSession = null;
+let pendingTransport = null;
 let loadTimer;
 let pageLookup;
 let sourceChoices = [];
@@ -303,16 +305,75 @@ function identifySource(input) {
   if (["vimeo.com", "player.vimeo.com"].includes(host) && /^(\/video)?\/\d+(\/|$)/.test(url.pathname)) {
     return { tag: "vimeo-video", url: url.href };
   }
-  return { tag: /\.m3u8$/i.test(url.pathname) ? "hls-video" : "video", url: url.href };
+  return { tag: (/\.m3u8(?:$|[?&#])/i.test(url.href) || url.hash === "#perde-hls") ? "hls-video" : "video", url: url.href };
 }
 
+const transportButton = document.getElementById("room-transport");
+function updateTransportButton() {
+  transportButton.hidden = !desiredState || Boolean(presenter);
+  transportButton.textContent = desiredState?.playing ? "Duraklat" : "Oynat";
+}
+transportButton.onclick = () => {
+  if (!desiredState || presenter) return;
+  sendPlaybackControl(desiredState.playing ? "pause" : "play");
+  syncPlayback();
+};
+
+const subtitleInput = document.getElementById("subtitle-file");
+const subtitleLine = document.getElementById("subtitle-line");
+const removeSubtitle = document.getElementById("subtitle-remove");
+let subtitleCues = [];
+let subtitleRead = 0;
+function clearSubtitle() {
+  subtitleRead++;
+  subtitleCues = [];
+  subtitleLine.textContent = "";
+  subtitleInput.value = "";
+  removeSubtitle.hidden = true;
+}
+function updateSubtitle() {
+  const time = videoPlayer.currentTime;
+  const text = subtitleCues.filter(cue => cue.start <= time && time < cue.end).map(cue => cue.text).join("\n");
+  if (subtitleLine.textContent !== text) subtitleLine.textContent = text;
+}
+removeSubtitle.onclick = clearSubtitle;
+subtitleInput.onchange = async () => {
+  const file = subtitleInput.files[0];
+  if (!file) return;
+  const read = ++subtitleRead;
+  try {
+    if (!desiredState || file.size > 2 * 1024 * 1024) throw Error();
+    const content = await file.text();
+    if (read !== subtitleRead) return;
+    const seconds = value => value.replace(",", ".").split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+    const cues = [];
+    for (const block of content.replace(/\r/g, "").split(/\n[ \t]*\n/)) {
+      const m = block.match(/^(?:(?:\d+:)?\d{2}:\d{2}[.,]\d{3})\s*-->/m);
+      if (!m) continue;
+      const [timing, ...lines] = block.slice(m.index).split("\n");
+      const [start, end] = timing.trim().split(/\s*-->\s*/);
+      const cue = {start: seconds(start), end: seconds(end.split(/\s/)[0]), text: lines.join("\n").replace(/<[^>]*>/g, "").trim()};
+      if (cue.text && cue.end > cue.start) cues.push(cue);
+    }
+    if (!cues.length) throw Error();
+    subtitleCues = cues;
+    removeSubtitle.hidden = false;
+    updateSubtitle();
+    showMediaStatus("");
+  } catch { showMediaStatus("Önce bir video yükle, ardından en fazla 2 MB boyutunda SRT veya VTT altyazısı seç."); }
+};
 function resetPlayer() {
+  pendingTransport = null;
+  clearSubtitle();
   desiredState = null;
+  updateTransportButton();
   clearTimeout(loadTimer);
   remoteSeekTarget = null;
   const old = videoPlayer;
   videoPlayer = nativeTemplate.cloneNode(false);
   old.replaceWith(videoPlayer);
+  hlsSession?.destroy();
+  hlsSession = null;
   old.removeAttribute("src");
   if (old instanceof HTMLVideoElement) old.load();
 }
@@ -325,13 +386,15 @@ function applyState(state) {
   const changedItem = desiredState?.item !== state.item;
   if (desiredState?.source === source.url && (desiredState.item || null) === (state.item || null)) {
     desiredState = state;
+    updateTransportButton();
     if (videoPlayer.readyState >= 1) syncPlayback();
     return;
   }
   resetPlayer();
   desiredState = { ...state, source: source.url };
+  updateTransportButton();
   if (changedItem) renderPlaylist();
-  const player = source.tag === "video" ? videoPlayer : document.createElement(source.tag);
+  const player = ["video", "hls-video"].includes(source.tag) ? videoPlayer : document.createElement(source.tag);
   if (player !== videoPlayer) {
     player.id = "video-player";
     player.setAttribute("controls", "");
@@ -373,7 +436,16 @@ function applyState(state) {
   });
   loadTimer = setTimeout(failed, 25000);
   const open = () => { if (player === videoPlayer) player.src = source.url; };
-  if (source.tag === "video") open();
+  if (source.tag === "hls-video" && !player.canPlayType("application/vnd.apple.mpegurl")) {
+    import("./players/hls-video-element.js").then(({ Hls }) => {
+      if (player !== videoPlayer) return;
+      if (!Hls.isSupported()) return failed();
+      const engine = hlsSession = new Hls();
+      engine.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) failed(); });
+      engine.loadSource(source.url);
+      engine.attachMedia(player);
+    }).catch(failed);
+  } else if (player instanceof HTMLVideoElement) open();
   else import("./players/" + source.tag + "-element.js").then(() => {
     if (player !== videoPlayer) return;
     if (source.tag === "youtube-video") player.config = { fs: 0, origin: location.origin };
@@ -392,12 +464,19 @@ function syncPlayback() {
     videoPlayer.currentTime = time;
   }
   if (videoPlayer.playbackRate !== state.rate) videoPlayer.playbackRate = state.rate;
-  if (state.playing && videoPlayer.paused && !(videoPlayer.ended && time >= videoPlayer.duration)) {
-    const player = videoPlayer;
-    Promise.resolve(player.play()).catch(() => {
-      if (player === videoPlayer && desiredState?.playing) showMediaStatus("Devam etmek için oynat düğmesine dokun.");
-    });
-  } else if (!state.playing && !videoPlayer.paused) videoPlayer.pause();
+  const player = videoPlayer;
+  if (state.playing === !player.paused && !pendingTransport) return;
+  if (state.playing && player.ended && time >= player.duration) return;
+  if (pendingTransport?.playing === state.playing) return;
+  const command = pendingTransport = {playing: state.playing};
+  if (!state.playing) player.pause();
+  else Promise.resolve(player.play()).catch(() => {
+    if (player === videoPlayer && desiredState?.playing && (pendingTransport === command || player instanceof HTMLVideoElement)) {
+      pendingTransport = null;
+      showMediaStatus("Devam etmek için oynat düğmesine dokun.");
+    }
+  });
+  if (player instanceof HTMLVideoElement && pendingTransport === command) pendingTransport = null;
 }
 
 function sendPlaybackControl(intent) {
@@ -408,6 +487,7 @@ function sendPlaybackControl(intent) {
   // Update only the field the user changed. A seek while buffering is not a room pause.
   const playing = intent === "play" || (intent !== "pause" && desiredState.playing);
   Object.assign(desiredState, { playing, time, updatedAt: Date.now() });
+  updateTransportButton();
   if (intent === "rate") desiredState.rate = rate;
   awaitingPlaybackAck = serverAcksPlayback ? ++playbackCommand : 0;
   sendRoom({type: "state", intent, command: awaitingPlaybackAck, source: desiredState.source,
@@ -415,12 +495,30 @@ function sendPlaybackControl(intent) {
 }
 
 function bindPlayer(player) {
+  player.addEventListener("timeupdate", updateSubtitle);
+  let nativeInputUntil = 0;
+  const markInput = () => { nativeInputUntil = performance.now() + 1500; pendingTransport = null; };
+  for (const event of ["pointerdown", "pointerup", "keydown", "click"]) player.addEventListener(event, markInput, true);
+  function transportEcho(playing) {
+    // Embedded controls receive their clicks inside the provider iframe.
+    const providerFocused = !(player instanceof HTMLVideoElement) && document.hasFocus()
+      && (document.activeElement === player || player.contains(document.activeElement));
+    if (!pendingTransport && !providerFocused && performance.now() > nativeInputUntil && playing !== desiredState?.playing) {
+      syncPlayback();
+      return true;
+    }
+    if (player !== videoPlayer || !pendingTransport) return false;
+    if (pendingTransport.playing === playing) pendingTransport = null;
+    else if (playing) player.pause();
+    else Promise.resolve(player.play()).catch(() => {});
+    return true;
+  }
   player.addEventListener("play", () => {
-    if (player !== videoPlayer || player.paused || desiredState?.playing) return;
+    if (player !== videoPlayer || transportEcho(true) || player.paused || desiredState?.playing) return;
     sendPlaybackControl("play");
   });
   player.addEventListener("pause", () => {
-    if (player !== videoPlayer || !player.paused || !desiredState?.playing || player.ended) return;
+    if (player !== videoPlayer || transportEcho(false) || !player.paused || !desiredState?.playing || player.ended) return;
     if (Number.isFinite(player.duration) && player.currentTime >= player.duration - 0.05) return;
     sendPlaybackControl("pause");
   });
@@ -1360,6 +1458,7 @@ function setPresenter(id) {
     shareAudio.textContent = "Paylaşım sesini aç";
   }
   presenter = id;
+  updateTransportButton();
   if (id) pageLookup?.abort();
   if (id !== myClientId && capture) {
     capture.getTracks().forEach(track => track.stop());

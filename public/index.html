@@ -66,6 +66,7 @@
         <button id="share-tab" type="button" title="Videonun açık olduğu sekmeyi odaya paylaş" hidden>Sekme paylaş</button>
       </div>
 
+      <div class="subtitle-tools"><label>Altyazı yükle <input id="subtitle-file" type="file" accept=".srt,.vtt"></label><button type="button" id="subtitle-remove" hidden>Altyazıyı kaldır</button></div>
       <p id="media-status" role="status" hidden></p>
       <div class="room-tools">
         <details id="playlist"><summary>Oynatma listesi <span id="queue-count">0</span></summary><ol id="queue-items"></ol></details>
@@ -93,8 +94,10 @@
           <video id="video-player" controls controlsList="nofullscreen noremoteplayback nopictureinpicture" disablePictureInPicture playsinline></video>
 
           <video id="shared-tab-video" autoplay playsinline muted hidden></video>
+          <div id="subtitle-line"></div>
           <div class="player-controls-top">
             <button type="button" class="seek-btn" id="share-audio" hidden>Paylaşım sesini aç</button>
+            <button type="button" class="seek-btn" id="room-transport" hidden>Oynat</button>
             <button class="seek-btn" id="seek-back-btn" title="5 saniye geri" aria-label="5 saniye geri">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>
               <span>5</span>

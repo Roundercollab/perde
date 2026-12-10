@@ -928,3 +928,11 @@ summary::-webkit-details-marker { display: none; }
 #love-hearts i { position: absolute; color: #ff839e; font: normal var(--size)/1 Georgia, serif; opacity: .45; animation: love-rise 4s ease-in-out infinite; }
 @keyframes love-rise { 0%,100% { transform: translateY(.4em) scale(.78); opacity: .25; } 50% { transform: translateY(-.8em) scale(1.12); opacity: .7; } }
 @media (prefers-reduced-motion: reduce) { #love-hearts i { animation: none; } }
+
+.subtitle-tools { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; font-size:.85rem; color:var(--text-mid); }
+.subtitle-tools input { max-width:100%; }
+.subtitle-tools input::file-selector-button, #subtitle-remove { background:var(--panel-raised); color:var(--text-hi); border:1px solid var(--line); border-radius:.4rem; padding:.35rem .6rem; cursor:pointer; }
+#subtitle-line { position:absolute; bottom:15%; left:50%; transform:translateX(-50%); max-width:92%; width:max-content; white-space:pre-line; text-align:center; pointer-events:none; z-index:3; color:white; background:#111c; padding:.18em .45em; font-size:clamp(.9rem,2vw,1.65rem); }
+#subtitle-line:empty, .presenting #subtitle-line { display:none; }
+
+#room-transport[hidden] { display: none; }

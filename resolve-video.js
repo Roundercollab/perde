@@ -33,7 +33,7 @@ async function readPage(url, signal) {
         res.on("end", () => resolve({ html: Buffer.concat(chunks).toString("utf8") }));
         res.on("error", reject);
       } else {
-        resolve({ media: res.statusCode < 300 && (/^video\//.test(type) || type.includes("mpegurl")) });
+        resolve({ hls: type.includes("mpegurl"), media: res.statusCode < 300 && (/^video\//.test(type) || type.includes("mpegurl")) });
         res.destroy();
       }
     });
@@ -66,8 +66,11 @@ function mediaInHtml(html, page) {
   const parser = new Parser({
     onopentag(tag, a) {
       if (tag === "base" && a.href && base === page) { try { base = new URL(a.href, page); } catch {} }
-      if (tag === "video") { videoDepth++; add(a.src); }
-      if (tag === "source" && videoDepth) add(a.src);
+      if (tag === "video") { videoDepth++; add(a.src || a["data-src"]); }
+      if (tag === "a" || tag === "link") {
+        if (/\.(?:mp4|m3u8|webm)(?:[?#]|$)/i.test(a.href || "")) add(a.href);
+      }
+      if (tag === "source" && videoDepth) add(a.src || a["data-src"]);
       if (tag === "iframe") add(a.src, true);
       if (tag === "meta" && /^(og:video(:url|:secure_url)?|twitter:player:stream)$/.test(a.property || a.name)) add(a.content);
       if (tag === "script" && a.type === "application/ld+json") json = "";
@@ -82,6 +85,9 @@ function mediaInHtml(html, page) {
     }
   });
   parser.end(html);
+  // Some players put their public media URLs in JSON or inline configuration.
+  const decoded = html.replace(/\\\//g, "/").replace(/&amp;/gi, "&");
+  for (const match of decoded.matchAll(/["']([^"'<>\s]{1,1900}\.(?:mp4|m3u8|webm)(?:[?#][^"'<>\s]{0,1900})?)["']/gi)) add(match[1]);
   return [...new Set(urls)].filter(url => url !== page.href).slice(0, 16);
 }
 
@@ -95,6 +101,7 @@ async function resolveVideo(req, res) {
     let url = new URL(req.query.url);
     for (let hop = 0; hop < 4; hop++) {
       const page = await readPage(url, signal);
+      if (page.hls && page.media && !/\.m3u8$/i.test(url.pathname)) url.hash = "perde-hls";
       if (page.redirect) { url = page.redirect; continue; }
       return res.json({ sources: page.media ? [url.href] : mediaInHtml(page.html || "", url) });
     }
