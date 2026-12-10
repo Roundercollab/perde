@@ -67,23 +67,25 @@
       </div>
 
       <p id="media-status" role="status" hidden></p>
-      <details id="playlist"><summary>Oynatma listesi <span id="queue-count">0</span></summary><ol id="queue-items"></ol></details>
+      <div class="room-tools">
+        <details id="playlist"><summary>Oynatma listesi <span id="queue-count">0</span></summary><ol id="queue-items"></ol></details>
+        <details id="camera-settings">
+          <summary>Kamera ayarları</summary>
+          <p>Doğrudan bağlantı kesilirse açık kameranın düşük çözünürlüklü görüntüsü oda sunucusu üzerinden iletilir.</p>
+          <div class="camera-options">
+            <label>Kamera <select id="camera-device"><option value="">Varsayılan kamera</option></select></label>
+            <label>Görüntü kalitesi <select id="camera-quality"><option value="240">240p</option><option value="480" selected>480p</option><option value="720">720p</option></select></label>
+            <label><input type="checkbox" id="camera-flip"> Ters kamera görüntüsünü düzelt</label>
+            <label>Kamera kutusu <input id="camera-size" type="range" min="88" max="320" value="152"></label>
+            <button type="button" id="reset-cameras">Kamera yerleşimini sıfırla</button>
+          </div>
+        </details>
+      </div>
       <dialog id="rename-video" aria-labelledby="rename-label"><form method="dialog">
         <label id="rename-label" for="video-name">Video adı</label>
         <input id="video-name" type="text" maxlength="100" autocomplete="off">
         <div><button value="cancel" type="button" id="cancel-name">Vazgeç</button> <button value="save">Kaydet</button></div>
       </form></dialog>
-      <details id="camera-settings">
-        <summary>Kamera ayarları</summary>
-        <p>Doğrudan bağlantı kesilirse açık kameranın düşük çözünürlüklü görüntüsü oda sunucusu üzerinden iletilir.</p>
-        <div class="camera-options">
-          <label>Kamera <select id="camera-device"><option value="">Varsayılan kamera</option></select></label>
-          <label>Görüntü kalitesi <select id="camera-quality"><option value="240">240p</option><option value="480" selected>480p</option><option value="720">720p</option></select></label>
-          <label><input type="checkbox" id="camera-flip"> Ters kamera görüntüsünü düzelt</label>
-          <label>Kamera kutusu <input id="camera-size" type="range" min="88" max="320" value="152"></label>
-          <button type="button" id="reset-cameras">Kamera yerleşimini sıfırla</button>
-        </div>
-      </details>
       <p id="camera-status" role="status" hidden></p>
       <div id="camera-strip" aria-label="Oda kameraları"></div>
       <div class="theatre" id="theatre">
@@ -110,7 +112,7 @@
 
           <div class="empty-screen" id="empty-screen">
             <p>Henüz bir video yüklenmedi.</p>
-            <p class="empty-screen-sub">Üstteki kutuya bir video linki yapıştırıp <strong>Yükle</strong>'ye bas — herkesin ekranında birlikte açılsın.</p>
+            <p class="empty-screen-sub">Bir video bağlantısı girip <strong>Yükle</strong> düğmesine bas.</p>
           </div>
 
           <div class="emote-fly-layer" id="emote-fly-layer" aria-hidden="true"></div>
@@ -126,7 +128,7 @@
 
           <div class="voice-roster" id="voice-roster" hidden></div>
 
-          <div class="chat-box" id="chat-box"></div>
+          <div class="chat-box" id="chat-box" role="log" aria-label="Oda sohbeti" tabindex="0"></div>
 
           <div class="emote-bar" id="emote-bar">
             <button type="button" data-emoji="😂" title="😂">😂</button>
@@ -179,7 +181,7 @@
 
           <div class="chat-input-row">
             <button type="button" class="emote-toggle-btn" id="emote-toggle-btn" title="Emojileri göster/gizle" aria-label="Emojileri göster/gizle">😊</button>
-            <input type="text" id="chat-input" placeholder="Mesaj yaz..." maxlength="300">
+            <input type="text" id="chat-input" aria-label="Mesaj" placeholder="Mesaj yaz..." maxlength="300">
             <button id="send-chat">Gönder</button>
           </div>
         </aside>

@@ -43,11 +43,7 @@ let ws = null;
 let roomCode = "";
 let userName = "Misafir";
 let myClientId = Math.random().toString(36).slice(2);
-let isRemoteUpdate = false; // Kendi tetiklediğimiz olayların döngüye girmesini engeller
-let remoteUpdateResetTimer = null;
 let reconnectTimer = null;
-let lastPlaybackTime = 0; // Sarma miktarını hesaplamak için son bilinen zaman
-let seekStartTime = null; // Bir sarma işlemi başladığındaki zaman
 
 // ---------- Odaya giriş (native prompt() yerine temalı modal) ----------
 
@@ -91,6 +87,7 @@ joinForm.addEventListener("submit", (e) => {
 
 function leaveRoom() {
   welcomePending = false;
+  awaitingPlaybackAck = 0;
   if (loveWelcome.open) loveWelcome.close();
   if (renameVideo.open) renameVideo.close();
   peerVolumes.clear();
@@ -168,6 +165,7 @@ function connectSocket() {
   };
 
   ws.onclose = () => {
+    awaitingPlaybackAck = 0;
     setConnState("offline", "Bağlantı koptu, tekrar deneniyor…");
     setPresenter(null);
     teardownAllVoicePeers();
@@ -190,6 +188,7 @@ function connectSocket() {
     if (data.type === "mic-audio") playRoomAudio(data.from, data.pcm);
     if (data.type === "playlist") renderPlaylist(data.items);
     if (data.type === "joined") {
+      serverAcksPlayback = data.playbackControls === true;
       if (welcomePending && roomCode) { welcomePending = false; showWelcome(); }
       renderPlaylist(data.playlist || []);
       for (const mic of data.microphones || []) remoteMic(mic.id, mic.name, true);
@@ -219,12 +218,17 @@ function connectSocket() {
     }
 
     if (data.type === "state" || data.type === "snapshot") {
+      // Messages on a socket arrive in order. An older snapshot cannot undo a click in flight.
+      if (awaitingPlaybackAck) {
+        if (data.ack !== awaitingPlaybackAck) return;
+        awaitingPlaybackAck = 0;
+      }
       if (data.type === "state") pageLookup?.abort();
       applyState(data.state);
     }
 
     if (data.type === "chat") {
-      appendMessage({ name: data.name, text: data.text });
+      appendMessage({ from: data.from, name: data.name, text: data.text });
     }
 
     if (data.type === "system") {
@@ -253,22 +257,21 @@ function connectSocket() {
   };
 }
 
-function sendAction(text) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: "action", text }));
-}
-
 // ---------- Video senkronizasyonu ----------
 
 const mediaStatus = document.getElementById("media-status");
 const nativeTemplate = videoPlayer.cloneNode(false);
 let desiredState = null;
+let playbackCommand = 0;
+let awaitingPlaybackAck = 0;
+let serverAcksPlayback = false;
+let remoteSeekTarget = null;
 let loadTimer;
 let pageLookup;
 let sourceChoices = [];
 
 function requestPlaybackSync() {
-  if (ws?.readyState !== WebSocket.OPEN || !desiredState) return;
+  if (ws?.readyState !== WebSocket.OPEN || !desiredState || awaitingPlaybackAck || presenter) return;
   const report = { type: "sync" };
   if (desiredState.by === myClientId && videoPlayer.readyState >= 2 && !videoPlayer.seeking) {
     Object.assign(report, { source: desiredState.source, item: desiredState.item || null, time: videoPlayer.currentTime, playing: !videoPlayer.paused, rate: videoPlayer.playbackRate });
@@ -306,15 +309,12 @@ function identifySource(input) {
 function resetPlayer() {
   desiredState = null;
   clearTimeout(loadTimer);
-  clearTimeout(remoteUpdateResetTimer);
-  isRemoteUpdate = false;
+  remoteSeekTarget = null;
   const old = videoPlayer;
   videoPlayer = nativeTemplate.cloneNode(false);
   old.replaceWith(videoPlayer);
   old.removeAttribute("src");
   if (old instanceof HTMLVideoElement) old.load();
-  lastPlaybackTime = 0;
-  seekStartTime = null;
 }
 
 function applyState(state) {
@@ -385,95 +385,56 @@ function syncPlayback() {
   const state = desiredState;
   if (!state) return;
   const elapsed = state.playing && state.updatedAt ? Math.max(0, Date.now() - state.updatedAt) / 1000 : 0;
-  const time = state.time + elapsed * state.rate;
-  const needsSeek = Math.abs(videoPlayer.currentTime - time) > (state.playing ? 0.75 : 0.08);
-  if (!needsSeek && videoPlayer.playbackRate === state.rate && state.playing === !videoPlayer.paused) return;
-  isRemoteUpdate = true;
-  clearTimeout(remoteUpdateResetTimer);
-  try {
-    if (needsSeek) videoPlayer.currentTime = time;
-    if (videoPlayer.playbackRate !== state.rate) videoPlayer.playbackRate = state.rate;
-    if (state.playing && videoPlayer.paused) {
-      const player = videoPlayer;
-      Promise.resolve(player.play()).catch(() => {
-        if (player === videoPlayer) showMediaStatus("Devam etmek için oynat düğmesine dokun.");
-      });
-    } else if (!state.playing && !videoPlayer.paused) videoPlayer.pause();
-  } finally {
-    remoteUpdateResetTimer = setTimeout(() => { isRemoteUpdate = false; }, 350);
+  const target = state.time + elapsed * state.rate;
+  const time = Number.isFinite(videoPlayer.duration) ? Math.min(target, videoPlayer.duration) : target;
+  if (Math.abs(videoPlayer.currentTime - time) > (state.playing ? 0.75 : 0.08)) {
+    remoteSeekTarget = time;
+    videoPlayer.currentTime = time;
   }
+  if (videoPlayer.playbackRate !== state.rate) videoPlayer.playbackRate = state.rate;
+  if (state.playing && videoPlayer.paused && !(videoPlayer.ended && time >= videoPlayer.duration)) {
+    const player = videoPlayer;
+    Promise.resolve(player.play()).catch(() => {
+      if (player === videoPlayer && desiredState?.playing) showMediaStatus("Devam etmek için oynat düğmesine dokun.");
+    });
+  } else if (!state.playing && !videoPlayer.paused) videoPlayer.pause();
 }
 
-function sendState() {
-  if (isRemoteUpdate || !ws || ws.readyState !== WebSocket.OPEN) return;
-
-  if (!desiredState || presenter) return;
-  Object.assign(desiredState, { by: myClientId, playing: !videoPlayer.paused, time: videoPlayer.currentTime, rate: videoPlayer.playbackRate, updatedAt: Date.now() });
-  ws.send(JSON.stringify({
-    type: "state",
-    source: desiredState.source,
-    item: desiredState.item || null,
-    playing: !videoPlayer.paused,
-    time: videoPlayer.currentTime,
-    rate: videoPlayer.playbackRate
-  }));
+function sendPlaybackControl(intent) {
+  if (!desiredState || presenter || ws?.readyState !== WebSocket.OPEN) return;
+  const time = videoPlayer.currentTime;
+  const rate = videoPlayer.playbackRate;
+  if (!Number.isFinite(time) || !Number.isFinite(rate)) return;
+  // Update only the field the user changed. A seek while buffering is not a room pause.
+  const playing = intent === "play" || (intent !== "pause" && desiredState.playing);
+  Object.assign(desiredState, { playing, time, updatedAt: Date.now() });
+  if (intent === "rate") desiredState.rate = rate;
+  awaitingPlaybackAck = serverAcksPlayback ? ++playbackCommand : 0;
+  sendRoom({type: "state", intent, command: awaitingPlaybackAck, source: desiredState.source,
+    item: desiredState.item || null, playing, time, rate: desiredState.rate});
 }
 
-// Zamanı sürekli takip ediyoruz ki bir sarma (seek) başladığında
-// öncesindeki zamanı bilip kaç saniye sarıldığını hesaplayabilelim.
 function bindPlayer(player) {
-  player.addEventListener("timeupdate", () => {
-    if (player !== videoPlayer) return;
-    if (!videoPlayer.seeking) {
-      lastPlaybackTime = videoPlayer.currentTime;
-    }
-  });
-
-  player.addEventListener("seeking", () => {
-    if (player !== videoPlayer) return;
-    if (isRemoteUpdate) return;
-    if (seekStartTime === null) {
-      seekStartTime = lastPlaybackTime;
-    }
-  });
-
   player.addEventListener("play", () => {
-    if (player !== videoPlayer) return;
-    if (desiredState?.playing) return;
-    isRemoteUpdate = false;
-    sendState();
-    if (!isRemoteUpdate) sendAction("videoyu oynattı");
+    if (player !== videoPlayer || player.paused || desiredState?.playing) return;
+    sendPlaybackControl("play");
   });
-
   player.addEventListener("pause", () => {
-    if (player !== videoPlayer) return;
-    if (player.ended || !desiredState?.playing) return;
-    isRemoteUpdate = false;
-    sendState();
-    if (!isRemoteUpdate) sendAction("videoyu durdurdu");
+    if (player !== videoPlayer || !player.paused || !desiredState?.playing || player.ended) return;
+    if (Number.isFinite(player.duration) && player.currentTime >= player.duration - 0.05) return;
+    sendPlaybackControl("pause");
   });
-
   player.addEventListener("seeked", () => {
-    if (player !== videoPlayer) return;
-    sendState();
-
-    if (!isRemoteUpdate && seekStartTime !== null) {
-      const delta = videoPlayer.currentTime - seekStartTime;
-      if (Math.abs(delta) >= 0.75) {
-        const secs = Math.round(Math.abs(delta));
-        sendAction(delta > 0 ? `${secs}sn ileri sardı` : `${secs}sn geri sardı`);
-      }
-    }
-
-    seekStartTime = null;
+    if (player !== videoPlayer || player.seeking) return;
+    const target = remoteSeekTarget;
+    remoteSeekTarget = null;
+    if (target !== null && Math.abs(player.currentTime - target) < 0.75) return;
+    if (player.ended || (Number.isFinite(player.duration) && player.currentTime >= player.duration)) return;
+    sendPlaybackControl("seek");
   });
-
   player.addEventListener("ratechange", () => {
-    if (player !== videoPlayer) return;
-    if (videoPlayer.playbackRate === desiredState?.rate) return;
-    isRemoteUpdate = false;
-    sendState();
-    if (!isRemoteUpdate) sendAction(`hızı ${videoPlayer.playbackRate}x yaptı`);
+    if (player !== videoPlayer || player.playbackRate === desiredState?.rate) return;
+    sendPlaybackControl("rate");
   });
   player.addEventListener("ended", () => {
     if (player !== videoPlayer || !desiredState || presenter) return;
@@ -500,7 +461,10 @@ function publishSource(url) {
   const state = { source: url, playing: false, time: 0, rate: 1, by: myClientId };
   if (videoPlayer.dataset.failed) resetPlayer();
   applyState(state);
-  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "state", ...state, load: true }));
+  if (ws?.readyState === WebSocket.OPEN) {
+    awaitingPlaybackAck = serverAcksPlayback ? ++playbackCommand : 0;
+    sendRoom({type: "state", ...state, load: true, command: awaitingPlaybackAck});
+  }
 }
 
 function sendRoom(message) {
@@ -624,14 +588,15 @@ chatInput.addEventListener("keydown", (e) => {
   }
 });
 
-function appendMessage({ name, text, system }) {
+function appendMessage({ from, name, text, system }) {
+  const isOwn = !system && (from ? from === myClientId : name === userName);
+  const nearBottom = chatBox.scrollHeight - chatBox.clientHeight - chatBox.scrollTop <= 24;
   const wrap = document.createElement("div");
 
   if (system) {
     wrap.className = "msg system";
     wrap.textContent = text;
   } else {
-    const isOwn = name === userName;
     wrap.className = "msg" + (isOwn ? " own" : "");
 
     const nameEl = document.createElement("div");
@@ -647,8 +612,7 @@ function appendMessage({ name, text, system }) {
   }
 
   chatBox.appendChild(wrap);
-  // Yeni mesaj geldiğinde otomatik olarak en alta kaydır
-  chatBox.scrollTop = chatBox.scrollHeight;
+  if (nearBottom || isOwn) chatBox.scrollTop = chatBox.scrollHeight;
 }
 
 chatToggleBtn.addEventListener("click", () => {

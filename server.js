@@ -117,6 +117,7 @@ wss.on("connection", (ws) => {
 
       send(ws, {
         type: "joined",
+        playbackControls: true,
         room: code,
         state: playbackSnapshot(room),
         playlist: room.playlist,
@@ -209,12 +210,49 @@ wss.on("connection", (ws) => {
 
     // Video durumu değişti
     if (message.type === "state") {
-      if (room.presenter) return;
-      const source = typeof message.source === "string"
-        ? message.source.slice(0, MAX_SOURCE_LEN)
-        : null;
-      if ("item" in message && !message.load && (message.item !== (room.state?.item || null) || source !== room.state?.source)) return;
+      const acknowledge = () => send(ws, {type: "snapshot", ack: message.command, state: playbackSnapshot(room)});
+      if (room.presenter) return acknowledge();
+      const source = typeof message.source === "string" ? message.source.slice(0, MAX_SOURCE_LEN) : null;
+      if ("item" in message && !message.load && (message.item !== (room.state?.item || null) || source !== room.state?.source)) return acknowledge();
 
+      if (message.intent) {
+        const state = playbackSnapshot(room);
+        if (!state || !Number.isFinite(message.time) || message.time < 0) return acknowledge();
+        let notice;
+        switch (message.intent) {
+          case "play":
+          case "pause": {
+            const playing = message.intent === "play";
+            if (state.playing === playing) return acknowledge();
+            state.playing = playing;
+            state.time = message.time;
+            notice = playing ? "videoyu oynattı" : "videoyu durdurdu";
+            break;
+          }
+          case "seek": {
+            const delta = message.time - state.time;
+            if (Math.abs(delta) < 0.08) return acknowledge();
+            state.time = message.time;
+            if (Math.abs(delta) >= 0.75) notice = Math.round(Math.abs(delta)) + (delta > 0 ? "sn ileri sardı" : "sn geri sardı");
+            break;
+          }
+          case "rate":
+            if (!Number.isFinite(message.rate) || message.rate <= 0 || message.rate === state.rate) return acknowledge();
+            state.rate = message.rate;
+            notice = "hızı " + state.rate + "x yaptı";
+            break;
+          default:
+            return acknowledge();
+        }
+        if (message.intent !== "rate") state.finished = false;
+        room.state = { ...state, by: clientId, updatedAt: Date.now() };
+        broadcast(room, {type: "state", state: room.state}, ws);
+        acknowledge();
+        if (notice) broadcast(room, {type: "system", text: name + " " + notice});
+        return;
+      }
+
+      const previous = room.state;
       room.state = {
         source,
         item: message.load ? null : (room.state?.source === source ? room.state.item : null),
@@ -229,6 +267,11 @@ wss.on("connection", (ws) => {
         type: "state",
         state: room.state
       }, ws);
+      if (message.command) acknowledge();
+      // Cached clients send a separate action after their state. Attribute transport changes here too.
+      if (!message.load && previous?.source === source && previous.playing !== room.state.playing) {
+        broadcast(room, {type: "system", text: name + (room.state.playing ? " videoyu oynattı" : " videoyu durdurdu")});
+      }
 
       return;
     }
@@ -238,7 +281,7 @@ wss.on("connection", (ws) => {
     // gönderiliyor ki kendi yaptığın değişikliği de sohbette görebilesin.
     if (message.type === "action") {
       const text = String(message.text || "").slice(0, MAX_ACTION_LEN);
-      if (!text) return;
+      if (!text || text === "videoyu oynattı" || text === "videoyu durdurdu") return;
 
       broadcast(room, {
         type: "system",
@@ -383,6 +426,7 @@ wss.on("connection", (ws) => {
     if (message.type === "chat") {
       broadcast(room, {
         type: "chat",
+        from: clientId,
         name,
         text: String(message.text || "").slice(0, 300)
       });
