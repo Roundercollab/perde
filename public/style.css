@@ -936,3 +936,5 @@ summary::-webkit-details-marker { display: none; }
 #subtitle-line:empty, .presenting #subtitle-line { display:none; }
 
 #room-transport[hidden] { display: none; }
+
+#local-playback, #film-track { color:var(--text-hi); background:var(--panel-raised); border:1px solid var(--line); border-radius:.4rem; padding:.35rem .6rem; }

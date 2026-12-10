@@ -32,8 +32,25 @@ async function readPage(url, signal) {
         });
         res.on("end", () => resolve({ html: Buffer.concat(chunks).toString("utf8") }));
         res.on("error", reject);
+      } else if (res.statusCode === 200 && /^(text\/plain|application\/octet-stream)/.test(type)) {
+        // Inspect a bounded prefix; signed manifest URLs often lack an extension.
+        let prefix = Buffer.alloc(0);
+        const finish = () => {
+          const header = prefix.toString("utf8").trimStart();
+          const hls = header.startsWith("#EXTM3U");
+          const dash = /^(?:<\?xml[^>]*>\s*)?<MPD[\s>]/i.test(header);
+          resolve({hls, dash, media: hls || dash || prefix.subarray(4, 8).toString() === "ftyp"});
+          res.destroy();
+        };
+        res.on("data", part => {
+          prefix = Buffer.concat([prefix, part.subarray(0, 512 - prefix.length)]);
+          if (prefix.length === 512) finish();
+        });
+        res.on("end", finish);
+        res.on("error", reject);
       } else {
-        resolve({ hls: type.includes("mpegurl"), media: res.statusCode < 300 && (/^video\//.test(type) || type.includes("mpegurl")) });
+        const hls = type.includes("mpegurl"), dash = type.includes("dash+xml");
+        resolve({hls, dash, media: res.statusCode < 300 && (/^(video|audio)\//.test(type) || hls || dash)});
         res.destroy();
       }
     });
@@ -41,7 +58,7 @@ async function readPage(url, signal) {
   });
 }
 
-function mediaInHtml(html, page) {
+function mediaInHtml(html, page, frames = []) {
   const urls = [];
   let base = page;
   let videoDepth = 0;
@@ -68,10 +85,17 @@ function mediaInHtml(html, page) {
       if (tag === "base" && a.href && base === page) { try { base = new URL(a.href, page); } catch {} }
       if (tag === "video") { videoDepth++; add(a.src || a["data-src"]); }
       if (tag === "a" || tag === "link") {
-        if (/\.(?:mp4|m3u8|webm)(?:[?#]|$)/i.test(a.href || "")) add(a.href);
+        if (/\.(?:mp4|m3u8|mpd|webm|ogv|ogg|mov|m4v)(?:[?#]|$)/i.test(a.href || "")) add(a.href);
       }
       if (tag === "source" && videoDepth) add(a.src || a["data-src"]);
-      if (tag === "iframe") add(a.src, true);
+      if (tag === "iframe" && (a.src || a["data-src"])) {
+        const src = a["data-src"] || a.src;
+        add(src, true);
+        try {
+          const frame = new URL(src, base);
+          if (frames.length < 2 && ["https:", "http:"].includes(frame.protocol) && frame.href !== page.href) frames.push(frame);
+        } catch {}
+      }
       if (tag === "meta" && /^(og:video(:url|:secure_url)?|twitter:player:stream)$/.test(a.property || a.name)) add(a.content);
       if (tag === "script" && a.type === "application/ld+json") json = "";
     },
@@ -87,7 +111,7 @@ function mediaInHtml(html, page) {
   parser.end(html);
   // Some players put their public media URLs in JSON or inline configuration.
   const decoded = html.replace(/\\\//g, "/").replace(/&amp;/gi, "&");
-  for (const match of decoded.matchAll(/["']([^"'<>\s]{1,1900}\.(?:mp4|m3u8|webm)(?:[?#][^"'<>\s]{0,1900})?)["']/gi)) add(match[1]);
+  for (const match of decoded.matchAll(/["']([^"'<>\s]{1,1900}\.(?:mp4|m3u8|mpd|webm|ogv|ogg|mov|m4v)(?:[?#][^"'<>\s]{0,1900})?)["']/gi)) add(match[1]);
   return [...new Set(urls)].filter(url => url !== page.href).slice(0, 16);
 }
 
@@ -98,14 +122,30 @@ async function resolveVideo(req, res) {
   const signal = AbortSignal.timeout(6500);
   try {
     if (typeof req.query.url !== "string" || req.query.url.length > 2000) throw Error();
-    let url = new URL(req.query.url);
-    for (let hop = 0; hop < 4; hop++) {
-      const page = await readPage(url, signal);
-      if (page.hls && page.media && !/\.m3u8$/i.test(url.pathname)) url.hash = "perde-hls";
-      if (page.redirect) { url = page.redirect; continue; }
-      return res.json({ sources: page.media ? [url.href] : mediaInHtml(page.html || "", url) });
+    const seen = new Set();
+    async function discover(url, inspectFrames) {
+      while (seen.size < 6 && !seen.has(url.href)) {
+        seen.add(url.href);
+        const page = await readPage(url, signal);
+        if (page.redirect) { url = page.redirect; continue; }
+        if (page.media) {
+          if (page.dash && !/\.mpd$/i.test(url.pathname)) url.hash = "perde-dash";
+          if (page.hls && !/\.m3u8$/i.test(url.pathname)) url.hash = "perde-hls";
+          return [url.href];
+        }
+        const frames = [];
+        const sources = mediaInHtml(page.html || "", url, frames);
+        if (inspectFrames && !sources.length) {
+          for (const frame of frames) {
+            try { sources.push(...await discover(frame, false)); } catch {}
+            if (sources.length || signal.aborted) break;
+          }
+        }
+        return sources;
+      }
+      return [];
     }
-    throw Error();
+    return res.json({sources: await discover(new URL(req.query.url), true)});
   } catch {
     return res.status(422).json({ sources: [] });
   } finally { pending--; }

@@ -267,6 +267,27 @@ let awaitingPlaybackAck = 0;
 let serverAcksPlayback = false;
 let remoteSeekTarget = null;
 let hlsSession = null;
+let dashSession = null;
+const audioTrackMenu = document.getElementById("film-track");
+const localPlayback = document.getElementById("local-playback");
+function updateFilmTracks() {
+  const tracks = hlsSession?.audioTracks || dashSession?.getTracksFor("audio") || Array.from(videoPlayer.audioTracks || []);
+  audioTrackMenu.replaceChildren(...tracks.map((t, i) => new Option(t.name || t.labels?.[0]?.text || t.lang || t.language || "Ses " + (i+1), i)));
+  audioTrackMenu.parentElement.hidden = tracks.length < 2;
+  const active = hlsSession ? hlsSession.audioTrack : dashSession ? tracks.findIndex(t => t.id === dashSession.getCurrentTrackFor("audio")?.id) : tracks.findIndex(t => t.enabled);
+  audioTrackMenu.selectedIndex = Math.max(0, active);
+}
+audioTrackMenu.onchange = () => {
+  const index = audioTrackMenu.selectedIndex;
+  if (hlsSession) hlsSession.audioTrack = index;
+  else if (dashSession) dashSession.setCurrentTrack(dashSession.getTracksFor("audio")[index]);
+  else Array.from(videoPlayer.audioTracks || []).forEach((t,i) => { t.enabled = i === index; });
+};
+localPlayback.onclick = () => {
+  videoPlayer.muted = false;
+  if (!videoPlayer.volume) videoPlayer.volume = 1;
+  if (desiredState?.playing) Promise.resolve(videoPlayer.play()).catch(() => showMediaStatus("Tarayıcı bu videoyu başlatamadı."));
+};
 let pendingTransport = null;
 let loadTimer;
 let pageLookup;
@@ -305,11 +326,15 @@ function identifySource(input) {
   if (["vimeo.com", "player.vimeo.com"].includes(host) && /^(\/video)?\/\d+(\/|$)/.test(url.pathname)) {
     return { tag: "vimeo-video", url: url.href };
   }
-  return { tag: (/\.m3u8(?:$|[?&#])/i.test(url.href) || url.hash === "#perde-hls") ? "hls-video" : "video", url: url.href };
+  const hls = /\.m3u8(?:$|[?&#])/i.test(url.href) || url.hash === "#perde-hls"
+    || (/\/hls\//i.test(url.pathname) && /\/(master|playlist|index)\.txt$/i.test(url.pathname));
+  const dash = /\.mpd$/i.test(url.pathname) || url.hash === "#perde-dash";
+  return { tag: hls ? "hls-video" : dash ? "dash-video" : "video", url: url.href };
 }
 
 const transportButton = document.getElementById("room-transport");
 function updateTransportButton() {
+  localPlayback.hidden = !desiredState || Boolean(presenter);
   transportButton.hidden = !desiredState || Boolean(presenter);
   transportButton.textContent = desiredState?.playing ? "Duraklat" : "Oynat";
 }
@@ -372,6 +397,9 @@ function resetPlayer() {
   const old = videoPlayer;
   videoPlayer = nativeTemplate.cloneNode(false);
   old.replaceWith(videoPlayer);
+  dashSession?.reset();
+  dashSession = null;
+  audioTrackMenu.parentElement.hidden = true;
   hlsSession?.destroy();
   hlsSession = null;
   old.removeAttribute("src");
@@ -394,7 +422,7 @@ function applyState(state) {
   desiredState = { ...state, source: source.url };
   updateTransportButton();
   if (changedItem) renderPlaylist();
-  const player = ["video", "hls-video"].includes(source.tag) ? videoPlayer : document.createElement(source.tag);
+  const player = ["video", "hls-video", "dash-video"].includes(source.tag) ? videoPlayer : document.createElement(source.tag);
   if (player !== videoPlayer) {
     player.id = "video-player";
     player.setAttribute("controls", "");
@@ -430,17 +458,28 @@ function applyState(state) {
   player.addEventListener("loadedmetadata", () => {
     if (player !== videoPlayer) return;
     clearTimeout(loadTimer);
+    updateFilmTracks();
     delete player.dataset.failed;
     showMediaStatus("");
     syncPlayback();
   });
   loadTimer = setTimeout(failed, 25000);
   const open = () => { if (player === videoPlayer) player.src = source.url; };
-  if (source.tag === "hls-video" && !player.canPlayType("application/vnd.apple.mpegurl")) {
+  if (source.tag === "dash-video") {
+    import("./players/dash.mediaplayer.min.js").then(({ MediaPlayer }) => {
+      if (player !== videoPlayer) return;
+      const engine = dashSession = MediaPlayer().create();
+      engine.on(MediaPlayer.events.STREAM_INITIALIZED, updateFilmTracks);
+      engine.on(MediaPlayer.events.ERROR, failed);
+      engine.initialize(player, source.url, false);
+    }).catch(failed);
+  } else if (source.tag === "hls-video") {
     import("./players/hls-video-element.js").then(({ Hls }) => {
       if (player !== videoPlayer) return;
-      if (!Hls.isSupported()) return failed();
+      if (!Hls.isSupported()) return player.canPlayType("application/vnd.apple.mpegurl") ? open() : failed();
       const engine = hlsSession = new Hls();
+      engine.on(Hls.Events.AUDIO_TRACKS_UPDATED, updateFilmTracks);
+      engine.on(Hls.Events.AUDIO_TRACK_SWITCHED, updateFilmTracks);
       engine.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) failed(); });
       engine.loadSource(source.url);
       engine.attachMedia(player);
@@ -473,7 +512,7 @@ function syncPlayback() {
   else Promise.resolve(player.play()).catch(() => {
     if (player === videoPlayer && desiredState?.playing && (pendingTransport === command || player instanceof HTMLVideoElement)) {
       pendingTransport = null;
-      showMediaStatus("Devam etmek için oynat düğmesine dokun.");
+      showMediaStatus("Bu cihazda devam etmek için Film sesini aç düğmesine dokun.");
     }
   });
   if (player instanceof HTMLVideoElement && pendingTransport === command) pendingTransport = null;
