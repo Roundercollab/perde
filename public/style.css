@@ -943,7 +943,7 @@ summary::-webkit-details-marker { display: none; }
 #subtitle-size { accent-color:var(--marquee); }
 /* Cinema room */
 body { background: #100e0e; font-synthesis: none; }
-.wordmark, .join-wordmark, .screen-brand, #love-message {
+.wordmark, .join-wordmark, #love-message {
   font: italic 620 36px/1 "Fraunces", Georgia, serif;
   letter-spacing: -.055em;
 }
@@ -988,14 +988,6 @@ input::placeholder, .url-bar input::placeholder { color: #a4978e; }
 .empty-screen {
   padding: 0;
   background: #180e0a url("salon.webp") center / 100% 100% no-repeat;
-}
-.empty-screen .screen-brand {
-  position: absolute;
-  top: 37%;
-  transform: translateY(-50%);
-  color: #58212a;
-  font-size: clamp(32px, 6vw, 86px);
-  margin: 0;
 }
 .empty-screen .empty-screen-sub {
   position: absolute;
