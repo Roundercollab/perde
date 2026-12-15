@@ -9,12 +9,12 @@ const stickerPacks = {
     ["sanji", "Sanji", "#ffce62", "😍"], ["chopper", "Chopper", "#ae6536", "🥺"]
   ],
   "O Algo": [
-    ["algo1", "Mateo · Aşık", "mateo.webp", "😍"], ["algo2", "Mateo · Şaşkın", "mateo.webp", "😱"],
-    ["algo3", "Mateo · Havalı", "mateo.webp", "😎"], ["algo4", "Mateo · Kahkaha", "mateo.webp", "🤣"]
+    ["algo1", "Mateo · Aşık"], ["algo2", "Mateo · Şaşkın"],
+    ["algo3", "Mateo · Havalı"], ["algo4", "Mateo · Kahkaha"]
   ],
   "Triple T": [
-    ["ttt1", "Triple T · Usta", "sahur-original.webp", "👷"], ["ttt2", "Triple T · Kalp", "sahur-original.webp", "💘"],
-    ["ttt3", "Triple T · Kral", "sahur-original.webp", "👑"], ["ttt4", "Triple T · Ağlıyor", "sahur-original.webp", "😭"]
+    ["ttt1", "Triple T · Usta"], ["ttt2", "Triple T · Kalp"],
+    ["ttt3", "Triple T · Kral"], ["ttt4", "Triple T · Ağlıyor"]
   ]
 };
 
@@ -91,12 +91,11 @@ function portrait(id, hair, mood) {
   return canvas.toDataURL();
 }
 
-const stickerMap = new Map();
 const picker = document.getElementById("emote-packs");
 const reactions = document.getElementById("emote-bar");
 for (const [pack, entries] of Object.entries(stickerPacks)) {
   picker.add(new Option(pack, pack));
-  for (const [key, title, source, mood] of entries) {
+  for (const [key, title, hair, mood] of entries) {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.emoji = key;
@@ -107,15 +106,9 @@ for (const [pack, entries] of Object.entries(stickerPacks)) {
     sticker.className = "reaction-art";
     const img = new Image();
     img.alt = "";
-    img.src = source.startsWith("#") ? portrait(key, source, mood) : source;
+    img.src = hair ? portrait(key, hair, mood) : "reactions/" + key + ".webp";
     sticker.append(img);
-    if (!source.startsWith("#")) {
-      const badge = document.createElement("span");
-      badge.textContent = mood;
-      sticker.append(badge);
-    }
     button.append(sticker);
-    stickerMap.set(key, sticker);
     reactions.append(button);
   }
 }

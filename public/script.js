@@ -129,8 +129,7 @@ function leaveRoom() {
     (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
   }
 
-  clearTimeout(stickerTimeout);
-  document.getElementById("sticker-response").replaceChildren();
+  emoteFlyLayer.replaceChildren();
   chatBox.innerHTML = "";
   chatInput.value = "";
 
@@ -851,31 +850,24 @@ chatToggleBtn.addEventListener("click", () => {
 
 // ---------- Emote bar: sağ alttan uçan küçük emojiler ----------
 
-let stickerTimeout;
+const reactionButtons = new Map(
+  Array.from(emoteBar.querySelectorAll("[data-emoji]"), button => [button.dataset.emoji, button])
+);
+
 function spawnEmote(emoji) {
-  if (stickerMap.has(emoji)) {
-    const response = document.getElementById("sticker-response");
-    response.replaceChildren(stickerMap.get(emoji).cloneNode(true));
-    clearTimeout(stickerTimeout);
-    stickerTimeout = setTimeout(() => response.replaceChildren(), 2700);
-    return;
-  }
   const el = document.createElement("span");
   el.className = "flying-emote";
-  if (["sahur", "lirili", "mateo", "balcap"].includes(emoji)) {
-    el.appendChild(emoteBar.querySelector('[data-emoji="' + emoji + '"] img').cloneNode());
-  } else if (emoji === "sahur-og" || emoji === "sahur-yk") {
-    el.appendChild(emoteBar.querySelector('[data-emoji="' + emoji + '"] span').cloneNode());
-  } else {
-    el.textContent = emoji;
-  }
+  const art = reactionButtons.get(emoji)?.firstElementChild;
+  if (art) el.append(art.cloneNode(true));
+  else el.textContent = emoji;
 
-  const drift = Math.round((Math.random() - 0.5) * 70); // hafif yatay sapma
-  el.style.setProperty("--drift", drift + "px");
-  el.style.right = (16 + Math.random() * 40) + "px";
-
+  // Keep successive reactions independent, including repeated clicks on the same sticker.
+  el.style.setProperty("--drift", Math.round(Math.random() * 50 - 30) + "px");
+  el.style.right = (24 + Math.random() * 16) + "%";
+  const remove = () => el.remove();
+  el.addEventListener("animationend", remove, { once: true });
+  el.addEventListener("animationcancel", remove, { once: true });
   emoteFlyLayer.appendChild(el);
-  el.addEventListener("animationend", () => el.remove());
 }
 
 emoteBar.addEventListener("click", (e) => {
