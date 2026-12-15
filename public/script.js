@@ -111,6 +111,8 @@ function leaveRoom() {
         ws.send(JSON.stringify({ type: "leave" }));
       }
     } catch {}
+    ws.onopen = null;
+    ws.onmessage = null;
     ws.onclose = null;
     ws.onerror = null;
     ws.close();
@@ -340,6 +342,10 @@ function updateTransportButton() {
 }
 transportButton.onclick = () => {
   if (!desiredState || presenter) return;
+  if (!desiredState.playing && (desiredState.finished || videoPlayer.ended)) {
+    remoteSeekTarget = 0;
+    videoPlayer.currentTime = 0;
+  }
   sendPlaybackControl(desiredState.playing ? "pause" : "play");
   syncPlayback();
 };
@@ -348,6 +354,7 @@ const subtitleInput = document.getElementById("subtitle-file");
 const subtitleLine = document.getElementById("subtitle-line");
 const removeSubtitle = document.getElementById("subtitle-remove");
 let subtitleCues = [];
+let subtitleEnds = [];
 let subtitleRead = 0;
 const subtitleSettings = document.getElementById("subtitle-settings");
 const subtitleSize = document.getElementById("subtitle-size");
@@ -399,6 +406,7 @@ function populateCueMenu() {
 function clearSubtitle() {
   subtitleRead++;
   subtitleCues = [];
+  subtitleEnds = [];
   subtitleOffset = 0;
   subtitleSettings.hidden = true;
   cueMenu.replaceChildren();
@@ -406,9 +414,24 @@ function clearSubtitle() {
   subtitleInput.value = "";
   removeSubtitle.hidden = true;
 }
+// Prefix maxima keep long, overlapping cues visible after a seek.
+function subtitleTextAt(time) {
+  let low = 0;
+  let high = subtitleEnds.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (subtitleEnds[mid] <= time) low = mid + 1;
+    else high = mid;
+  }
+  const lines = [];
+  for (let i = low; i < subtitleCues.length && subtitleCues[i].start <= time; i++) {
+    if (subtitleCues[i].end > time) lines.push(subtitleCues[i].text);
+  }
+  return lines.join("\n");
+}
 function updateSubtitle() {
-  const time = videoPlayer.currentTime - subtitleOffset;
-  const text = subtitleCues.filter(cue => cue.start <= time && time < cue.end).map(cue => cue.text).join("\n");
+  if (!subtitleCues.length) return;
+  const text = subtitleTextAt(videoPlayer.currentTime - subtitleOffset);
   if (subtitleLine.textContent !== text) subtitleLine.textContent = text;
 }
 removeSubtitle.onclick = clearSubtitle;
@@ -431,14 +454,22 @@ subtitleInput.onchange = async () => {
       if (cue.text && cue.end > cue.start) cues.push(cue);
     }
     if (!cues.length) throw Error();
-    subtitleCues = cues;
+    subtitleCues = cues.sort((a, b) => a.start - b.start);
+    let latestEnd = 0;
+    subtitleEnds = subtitleCues.map(cue => {
+      latestEnd = Math.max(latestEnd, cue.end);
+      return latestEnd;
+    });
     populateCueMenu();
     subtitleSettings.hidden = false;
     setSubtitleOffset(0);
     removeSubtitle.hidden = false;
-    updateSubtitle();
     showMediaStatus("");
-  } catch { showMediaStatus("Önce bir video yükle, ardından en fazla 2 MB boyutunda SRT veya VTT altyazısı seç."); }
+  } catch {
+    if (read !== subtitleRead) return;
+    subtitleInput.value = "";
+    showMediaStatus("Önce bir video yükle, ardından en fazla 2 MB boyutunda SRT veya VTT altyazısı seç.");
+  }
 };
 function resetPlayer() {
   pendingTransport = null;
@@ -610,12 +641,14 @@ function bindPlayer(player) {
     sendPlaybackControl("play");
   });
   player.addEventListener("pause", () => {
-    if (player !== videoPlayer || transportEcho(false) || !player.paused || !desiredState?.playing || player.ended) return;
+    if (player !== videoPlayer || player.ended || !player.paused) return;
     if (Number.isFinite(player.duration) && player.currentTime >= player.duration - 0.05) return;
+    if (transportEcho(false) || !desiredState?.playing) return;
     sendPlaybackControl("pause");
   });
   player.addEventListener("seeked", () => {
     if (player !== videoPlayer || player.seeking) return;
+    updateSubtitle();
     const target = remoteSeekTarget;
     remoteSeekTarget = null;
     if (target !== null && Math.abs(player.currentTime - target) < 0.75) return;
