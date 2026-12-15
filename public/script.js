@@ -202,6 +202,7 @@ function connectSocket() {
     if (data.type === "camera-state") setRemoteCamera(data.id, data.name, data.active, data.flip);
     if (data.type === "camera-relay") setCameraRelay(data.active);
     if (data.type === "camera-frame" && cameraReceivers.get(data.from)?.subscribed) {
+      cameraReceivers.get(data.from).lastRelay = performance.now();
       const image = cameraTiles.get(data.from)?.querySelector("img");
       if (image) {
         image.src = data.jpeg;
@@ -1495,21 +1496,33 @@ function announceCamera() {
 function setCameraRelay(active) {
   clearInterval(frameTimer);
   if (!active || !cameraTrack) return;
+  let limit = 640;
   frameTimer = setInterval(() => {
     const video = cameraTiles.get(myClientId)?.querySelector("video");
-    if (ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 65536 || !video?.videoWidth || video.readyState < 2) return;
-    const scale = Math.min(1, 320 / Math.max(video.videoWidth, video.videoHeight));
-    const width = Math.max(1, Math.round(video.videoWidth * scale));
-    const height = Math.max(1, Math.round(video.videoHeight * scale));
-    if (relayCanvas.width !== width || relayCanvas.height !== height) {
-      relayCanvas.width = width;
-      relayCanvas.height = height;
+    if (ws?.readyState !== WebSocket.OPEN || !video?.videoWidth || video.readyState < 2) return;
+    if (ws.bufferedAmount > 65536) {
+      limit = Math.max(320, limit - 80);
+      return;
     }
-    relayCanvas.getContext("2d").drawImage(video, 0, 0, width, height);
-    let jpeg = relayCanvas.toDataURL("image/jpeg", 0.55);
-    if (jpeg.length > 65536) jpeg = relayCanvas.toDataURL("image/jpeg", 0.30);
-    if (jpeg.length <= 65536) ws.send(JSON.stringify({ type: "camera-frame", jpeg }));
-  }, 160);
+    // Keep the existing room frame limit, including on noisy or detailed scenes.
+    for (const widthLimit of [limit, 320]) {
+      const scale = Math.min(1, widthLimit / Math.max(video.videoWidth, video.videoHeight));
+      const width = Math.max(1, Math.round(video.videoWidth * scale));
+      const height = Math.max(1, Math.round(video.videoHeight * scale));
+      if (relayCanvas.width !== width || relayCanvas.height !== height) {
+        relayCanvas.width = width;
+        relayCanvas.height = height;
+      }
+      relayCanvas.getContext("2d").drawImage(video, 0, 0, width, height);
+      const jpeg = relayCanvas.toDataURL("image/jpeg", widthLimit === 320 ? 0.55 : 0.73);
+      if (jpeg.length <= 65536) {
+        ws.send(JSON.stringify({ type: "camera-frame", jpeg }));
+        if (jpeg.length < 48000 && widthLimit === limit) limit = Math.min(640, limit + 8);
+        break;
+      }
+      limit = Math.max(320, limit - 80);
+    }
+  }, 140);
 }
 
 function setRemoteCamera(id, name, active, flip = false) {
@@ -1528,19 +1541,32 @@ function setRemoteCamera(id, name, active, flip = false) {
 
 setInterval(() => {
   if (ws?.readyState !== WebSocket.OPEN) return;
+  const now = performance.now();
+  const preview = cameraTiles.get(myClientId)?.querySelector("video");
+  if (cameraTrack && preview?.paused && !document.hidden) preview.play().catch(() => {});
   for (const [id, receiver] of cameraReceivers) {
     const tile = cameraTiles.get(id);
     const video = tile?.querySelector("video");
-    const progress = video?.getVideoPlaybackQuality?.().totalVideoFrames ?? video?.currentTime;
+    if (video?.srcObject && video.paused && !document.hidden) video.play().catch(() => {});
+    const progress = video?.requestVideoFrameCallback
+      ? video.presentedFrames || 0
+      : video?.getVideoPlaybackQuality?.().totalVideoFrames ?? video?.currentTime;
     if (video?.readyState >= 2 && !remoteVideoTracks.get(id)?.muted && progress !== receiver.progress) {
       receiver.progress = progress;
       receiver.lastFrame = performance.now();
       receiver.steady++;
     } else receiver.steady = 0;
-    const stalled = performance.now() - receiver.lastFrame > 3000;
-    if (receiver.subscribed === stalled) continue;
+    const stalled = now - receiver.lastFrame > 2500;
+    if (receiver.subscribed === stalled) {
+      if (stalled && now - receiver.lastRelay > 4500) {
+        receiver.lastRelay = now;
+        ws.send(JSON.stringify({type: "camera-subscribe", to: id, active: true}));
+      }
+      continue;
+    }
     if (!stalled && receiver.steady < 2) continue;
     receiver.subscribed = stalled;
+    receiver.lastRelay = now;
     if (!stalled && tile) tile.querySelector("img").hidden = true;
     ws.send(JSON.stringify({ type: "camera-subscribe", to: id, active: stalled }));
   }
@@ -1741,6 +1767,15 @@ function renderCamera(id) {
     video.srcObject = null;
   } else if (video.srcObject?.getVideoTracks()[0] !== track) {
     video.srcObject = new MediaStream([track]);
+    if (!local && video.requestVideoFrameCallback) {
+      // The playback clock can advance even while the last frame stays frozen.
+      const onFrame = () => {
+        if (video.srcObject?.getVideoTracks()[0] !== track) return;
+        video.presentedFrames = (video.presentedFrames || 0) + 1;
+        video.requestVideoFrameCallback(onFrame);
+      };
+      video.requestVideoFrameCallback(onFrame);
+    }
     video.play().catch(() => { video.controls = true; });
   }
 }
@@ -1773,6 +1808,8 @@ function disableCamera() {
 
 const deviceSelect = document.getElementById("camera-device");
 const qualitySelect = document.getElementById("camera-quality");
+const savedQuality = readPreference("perde-camera-quality");
+if (Array.from(qualitySelect.options).some(option => option.value === savedQuality)) qualitySelect.value = savedQuality;
 const cameraSize = document.getElementById("camera-size");
 const cameraStatus = document.getElementById("camera-status");
 function showCameraStatus(message) {
@@ -1792,7 +1829,11 @@ async function refreshDevices() {
 document.getElementById("camera-settings").addEventListener("toggle", refreshDevices);
 navigator.mediaDevices?.addEventListener?.("devicechange", refreshDevices);
 cameraSize.oninput = () => cameraStrip.style.setProperty("--camera-size", cameraSize.value + "px");
-deviceSelect.onchange = qualitySelect.onchange = () => { if (cameraTrack) openCamera(); };
+deviceSelect.onchange = () => { if (cameraTrack) openCamera(); };
+qualitySelect.onchange = () => {
+  savePreference("perde-camera-quality", qualitySelect.value);
+  if (cameraTrack) openCamera();
+};
 cameraBtn.addEventListener("click", () => {
   if (cameraRequest) {
     cameraRequest = null;
@@ -1847,7 +1888,7 @@ async function openCamera() {
   showCameraStatus("Tarayıcının kamera izni sorusunu yanıtla. Soruyu göremiyorsan adres çubuğundaki kamera veya site izinleri simgesine bak.");
   try {
     const height = Number(qualitySelect.value);
-    const constraints = { height: { ideal: height }, width: { ideal: Math.round(height * 4 / 3) } };
+    const constraints = { height: { ideal: height }, width: { ideal: Math.round(height * (height >= 720 ? 16 / 9 : 4 / 3)) } };
     const deviceId = deviceSelect.value;
     if (cameraTrack && deviceSelect.value === cameraTrack.getSettings().deviceId) {
       await cameraTrack.applyConstraints({ height: constraints.height, width: constraints.width });

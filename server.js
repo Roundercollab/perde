@@ -386,7 +386,7 @@ wss.on("connection", (ws) => {
       const hadViewers = user.viewers.size > 0;
       if (message.active === true) user.viewers.add(ws);
       else user.viewers.delete(ws);
-      if (hadViewers !== (user.viewers.size > 0)) {
+      if (hadViewers !== (user.viewers.size > 0) || (message.active === true && Date.now() - user.lastFrame > 4000)) {
         send(owner, { type: "camera-relay", active: user.viewers.size > 0 });
       }
       return;
