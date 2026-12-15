@@ -66,7 +66,7 @@
         <button id="share-tab" type="button" title="Videonun açık olduğu sekmeyi odaya paylaş" hidden>Sekme paylaş</button>
       </div>
 
-      <div class="subtitle-tools"><button type="button" id="local-playback" hidden>Film sesini aç</button><label hidden>Ses parçası <select id="film-track"></select></label><label>Altyazı yükle <input id="subtitle-file" type="file" accept=".srt,.vtt"></label><button type="button" id="subtitle-remove" hidden>Altyazıyı kaldır</button></div>
+      <div class="subtitle-tools"><button type="button" id="local-playback" hidden>Film sesini aç</button><label hidden>Ses parçası <select id="film-track"></select></label><label class="subtitle-upload"><span aria-hidden="true">CC</span> Altyazı yükle<input id="subtitle-file" type="file" accept=".srt,.vtt"></label><span id="subtitle-filename"></span><button type="button" id="subtitle-remove" hidden>Altyazıyı kaldır</button></div>
       <details id="subtitle-settings" hidden>
         <summary>Altyazı ayarları</summary>
         <div class="subtitle-settings-body">
@@ -127,10 +127,11 @@
           </div>
 
           <div class="empty-screen" id="empty-screen">
-            <p>Henüz bir video yüklenmedi.</p>
-            <p class="empty-screen-sub">Bir video bağlantısı girip <strong>Yükle</strong> düğmesine bas.</p>
+            <p>Ne izliyoruz?</p>
+            <p class="empty-screen-sub">Yukarıya bir video bağlantısı yapıştırıp <strong>Yükle</strong> düğmesine bas.</p>
           </div>
 
+          <div id="sticker-response" aria-hidden="true"></div>
           <div class="emote-fly-layer" id="emote-fly-layer" aria-hidden="true"></div>
         </div>
 
@@ -146,6 +147,12 @@
 
           <div class="chat-box" id="chat-box" role="log" aria-label="Oda sohbeti" tabindex="0"></div>
 
+          <label id="reaction-heading">Tepkiler
+            <select id="emote-packs" aria-label="Emoji paketi">
+              <option value="all">Tümü</option>
+              <option value="classic">Klasikler</option>
+            </select>
+          </label>
           <div class="emote-bar" id="emote-bar">
             <button type="button" data-emoji="😂" title="😂">😂</button>
             <button type="button" data-emoji="🤣" title="🤣">🤣</button>
@@ -232,6 +239,7 @@
     </form>
   </div>
 
+  <script src="stickers.js"></script>
   <script src="script.js"></script>
   <script src="room-audio.js"></script>
 </body>

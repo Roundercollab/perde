@@ -129,6 +129,8 @@ function leaveRoom() {
     (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
   }
 
+  clearTimeout(stickerTimeout);
+  document.getElementById("sticker-response").replaceChildren();
   chatBox.innerHTML = "";
   chatInput.value = "";
 
@@ -412,6 +414,7 @@ function clearSubtitle() {
   subtitleSettings.hidden = true;
   cueMenu.replaceChildren();
   subtitleLine.textContent = "";
+  document.getElementById("subtitle-filename").textContent = "";
   subtitleInput.value = "";
   removeSubtitle.hidden = true;
 }
@@ -461,6 +464,7 @@ subtitleInput.onchange = async () => {
       latestEnd = Math.max(latestEnd, cue.end);
       return latestEnd;
     });
+    document.getElementById("subtitle-filename").textContent = file.name;
     populateCueMenu();
     subtitleSettings.hidden = false;
     setSubtitleOffset(0);
@@ -847,7 +851,15 @@ chatToggleBtn.addEventListener("click", () => {
 
 // ---------- Emote bar: sağ alttan uçan küçük emojiler ----------
 
+let stickerTimeout;
 function spawnEmote(emoji) {
+  if (stickerMap.has(emoji)) {
+    const response = document.getElementById("sticker-response");
+    response.replaceChildren(stickerMap.get(emoji).cloneNode(true));
+    clearTimeout(stickerTimeout);
+    stickerTimeout = setTimeout(() => response.replaceChildren(), 2700);
+    return;
+  }
   const el = document.createElement("span");
   el.className = "flying-emote";
   if (["sahur", "lirili", "mateo", "balcap"].includes(emoji)) {
@@ -881,6 +893,7 @@ emoteBar.addEventListener("click", (e) => {
 // Emoji çubuğunu göster/gizle
 emoteToggleBtn.addEventListener("click", () => {
   const nowHidden = emoteBar.classList.toggle("hidden-bar");
+  document.getElementById("reaction-heading").hidden = nowHidden;
   emoteToggleBtn.setAttribute("aria-pressed", String(!nowHidden));
 });
 
