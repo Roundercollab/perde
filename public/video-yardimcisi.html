@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video bulucu · Perde</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: block; height: auto; overflow: auto; }
+  main { max-width: 38rem; padding: 8vh 1.5rem; margin: auto; line-height: 1.65; }
+  h1 { line-height: 1.18; letter-spacing: -.04em; }
+  p, li { color: var(--text-mid); }
+  li { margin-bottom: .75rem; }
+  a { display: inline-block; color: var(--marquee); }
+  strong { color: var(--text-hi); }
+  .download { padding: .65rem 1rem; background: var(--curtain); border-radius: .6rem; color: white; text-decoration: none; }
+</style>
+</head>
+<body>
+<main>
+  <span class="wordmark">Perde</span>
+  <h1>Video bulucu</h1>
+  <p>Önce sayfa adresini Perde’ye yapıştırıp <strong>Yükle</strong> veya <strong>Listeye ekle</strong> düğmesine bas. Video bulunmazsa bu isteğe bağlı Chrome yardımcısını bağlantıyı ekleyen kişi kurabilir.</p>
+  <a class="download" href="perde-video.zip" download>Chrome için Video bulucu 2.0’ı indir</a>
+  <ol>
+    <li>ZIP dosyasını kalıcı bir klasöre çıkar. Dosyaları kurmadan önce inceleyebilirsin.</li>
+    <li>Chrome adres çubuğuna <strong>chrome://extensions</strong> yaz. Eski Perde yardımcısını kullanıyorsan devre dışı bırak. <strong>Geliştirici modu</strong> seçeneğini aç.</li>
+    <li><strong>Paketlenmemiş öğe yükle</strong> ile içinde <strong>manifest.json</strong> bulunan klasörü seç. Perde sekmesini yenileyip odana gir.</li>
+  </ol>
+  <h2>Herhangi bir video sayfasında</h2>
+  <p>Videoyu kendi sekmesinde başlat. Chrome’un uzantılar menüsünden <strong>Perde · Video bulucu</strong> seçeneğine tıkla. Kaynağı ve odayı seçip <strong>Perde’ye aktar</strong> düğmesine bas. Perde’de bağlantıyı kontrol edip yükle.</p>
+  <p>Sık kullandığın bir sitede yardımcının menüsünden <strong>otomatik aramaya izin ver</strong> seçeneğini açabilirsin. Sonraki sefer sayfanın bağlantısını Perde’ye yapıştırman yeterli. Aynı menüden izni geri alabilirsin.</p>
+  <h2>Erişim ve paylaşım</h2>
+  <p>Yardımcı, elle aramada tıkladığın sekmedeki oynatıcıyı inceler. Otomatik aramada izin verdiğin HTTPS sitelerinin herkese açık sayfa içeriğini çerez göndermeden okur. Anizume, Perde, AnimeciX ve Tau Video için erişim kurulumda istenir. AnimeciX bölüm bağlantıları geçici bir sekmede açılır ve izleme geçmişine yansıyabilir.</p>
+  <p>Odaya eklediğin video adresi katılımcılarla paylaşılır. Özel erişim bağlantılarını paylaşma. Oturum, doğrulama veya korumalı oynatıcı gerektiren sitelerde video bulunamayabilir. Bu durumda sitenin izin verdiği ölçüde <strong>Sekme paylaş</strong> seçeneğini kullanabilirsin.</p>
+</main>
+</body>
+</html>

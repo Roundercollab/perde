@@ -53,3 +53,28 @@ test("never replace the requested episode with a trailer, another series or anot
   assert.deepEqual(tauSources({...result, season_number: 2}, info), []);
   assert.deepEqual(tauSources({...result, episode_number: 6}, info), []);
 });
+
+test("an episode outranks the site's intro in declarative and dynamic player data", () => {
+  const {videoLinks} = require("../animecix-helper/media-links");
+  const html = '<div data-site-intro-url="/intro/master.m3u8"></div>' +
+    '<script type="application/json">[{"SourceUrl":"/episodes/one/master.m3u8?s=a\\u0026t=b"}]</script>';
+  for (const extract of [mediaInHtml, videoLinks]) {
+    assert.deepEqual(extract(html, page), [
+      "https://example.org/episodes/one/master.m3u8?s=a&t=b",
+      "https://example.org/intro/master.m3u8"
+    ]);
+  }
+});
+test("inline manifests, nested setup, encoded data and fallback frames", () => {
+  const frames = [];
+  const links = mediaInHtml(
+    '<div data-sources="[{&quot;src&quot;:&quot;/movie&quot;,&quot;type&quot;:&quot;application/dash+xml&quot;}]"></div>' +
+    '<script>hls.loadSource("/vod/manifest?id=7")</script>' +
+    '<div data-embed-url="/player/coffee"></div><object data="/embed/12"></object>', page, frames);
+  assert.deepEqual(links, ["https://example.org/movie#perde-dash","https://example.org/vod/manifest?id=7#perde-hls"]);
+  assert.deepEqual(frames.map(f => f.pathname), ["/player/coffee","/embed/12"]);
+});
+test("private credentials and unsafe schemes are not player options", () => {
+  const {videoLinks} = require("../animecix-helper/media-links");
+  assert.deepEqual(videoLinks('["file:///movie.mp4","https://user:pw@site.example/clip.mp4","javascript:clip.mp4","blob:clip.mp4"]', page), []);
+});

@@ -1,3 +1,4 @@
+const {videoLinks, rankVideoLinks} = require("./animecix-helper/media-links");
 const {episodeInfo, tauInfo, episodePlayer, tauSources} = require("./animecix-helper/episode");
 const dns = require("node:dns").promises;
 const http = require("node:http");
@@ -19,11 +20,12 @@ async function readPage(url, signal, json = false) {
       headers: { Accept: json ? "application/json" : "text/html,video/*;q=0.8,*/*;q=0.5", "Accept-Encoding": "identity" }
     }, res => {
       const type = (res.headers["content-type"] || "").toLowerCase();
+      const documentType = type.includes("html") || type.includes("application/json");
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         try { resolve({ redirect: new URL(res.headers.location, url) }); }
         catch (error) { reject(error); }
         res.destroy();
-      } else if (res.statusCode === 200 && (json ? type.includes("application/json") : type.includes("html"))) {
+      } else if (res.statusCode === 200 && (json ? type.includes("application/json") : documentType)) {
         const chunks = [];
         let size = 0;
         res.on("data", chunk => {
@@ -51,7 +53,7 @@ async function readPage(url, signal, json = false) {
         res.on("error", reject);
       } else {
         const hls = type.includes("mpegurl"), dash = type.includes("dash+xml");
-        resolve({hls, dash, media: res.statusCode < 300 && (/^(video|audio)\//.test(type) || hls || dash)});
+        resolve({unavailable: documentType || [401,403,404,429].includes(res.statusCode), hls, dash, media: res.statusCode < 300 && (/^(video|audio)\//.test(type) || hls || dash)});
         res.destroy();
       }
     });
@@ -121,10 +123,19 @@ function mediaInHtml(html, page, frames = [], discovery) {
         const hint = a["data-" + format];
         if (hint && !/^(true|false|0|1)$/i.test(hint)) add(hint, format);
       }
-      if (a["data-setup"]) {
-        try { metadata(JSON.parse(a["data-setup"])); } catch {}
+      for (const key of ["data-setup", "data-config", "data-sources", "data-options"]) {
+        if (!a[key]) continue;
+        try {
+          const parsed = JSON.parse(a[key]);
+          metadata(Array.isArray(parsed) ? {sources: parsed} : parsed);
+        } catch {}
       }
-      if (tag === "iframe") frame(a["data-src"] || a["data-lazy-src"] || a.src);
+      if (tag === "iframe" || tag === "embed" || tag === "object") {
+        frame(a["data-src"] || a["data-lazy-src"] || a["data-original"] || a.src || a.data);
+      }
+      for (const key of ["data-iframe", "data-embed-url", "data-player-url"]) {
+        if (a[key]) frame(a[key]);
+      }
       if (tag === "meta") {
         const key = a.property || a.name || a.itemprop || "";
         if (/^(twitter:player:stream|contentUrl)$/i.test(key)) add(a.content);
@@ -146,16 +157,10 @@ function mediaInHtml(html, page, frames = [], discovery) {
     }
   });
   parser.end(html);
-  // Read literal player configuration only. Never execute code from a page.
-  const decoded = html.replace(/\\\//g, "/").replace(/\\u(002[fF]|003[aAdDfF]|0026)/g,
-    (_, hex) => String.fromCharCode(parseInt(hex, 16))).replace(/&amp;/gi, "&");
-  for (const match of decoded.matchAll(/(?:\bloadSource\s*\(|\b(?:hlsUrl|manifestUrl|file|videoUrl)["']?\s*:\s*)\s*["']([^"'<>\s]{1,2000})["']/gi)) {
-    if (mediaPath.test(match[1])) add(match[1]);
-  }
-  for (const match of decoded.matchAll(/["']([^"'<>\s]{1,1900}\.(?:mp4|m3u8|mpd|webm|ogv|ogg|mov|m4v)(?:[?#][^"'<>\s]{0,1900})?)["']/gi)) add(match[1], "", other);
+  for (const url of videoLinks(html, base)) add(url, "", other);
   // A video element or explicit player config wins over unrelated frames.
   if (primary.size && discovery) discovery.primary = true;
-  return [...new Set([...primary, ...other])].slice(0, 16);
+  return rankVideoLinks([...primary, ...other]).slice(0, 16);
 }
 
 let pending = 0;
@@ -187,7 +192,10 @@ async function resolveVideo(req, res) {
           if (page.hls && !/\.m3u8$/i.test(url.pathname)) url.hash = "perde-hls";
           return [url.href];
         }
-        if (page.html == null) return [];
+        if (page.html == null) {
+          if (!depth && page.unavailable) htmlPage = true;
+          return [];
+        }
         if (!depth) htmlPage = true;
         const info = episodeInfo(url);
         if (info) return episodeSources(info);
@@ -199,10 +207,10 @@ async function resolveVideo(req, res) {
         if (depth < 2 && frames.length && !discovery.primary) {
           // Prefer actual video elements over an unrelated link to a clip.
           for (const frame of frames) {
-            if (sources.length && !tauInfo(frame) && !/\/(?:embed|player|watch)(?:[./]|$)/i.test(frame.pathname)) continue;
+            if (/^(?:ads?|analytics|tracking)\./i.test(frame.hostname)) continue;
             try {
               const embedded = await discover(frame, depth + 1);
-              if (embedded.length) return [...new Set([...embedded, ...sources])].slice(0, 16);
+              if (embedded.length) return rankVideoLinks([...embedded, ...sources]).slice(0, 16);
             } catch { /* A blocked frame must not discard sources from the parent page. */ }
           }
         }

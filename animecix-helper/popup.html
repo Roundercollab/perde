@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<title>Perde · Video bulucu</title>
+<style>
+body{width:320px;margin:0;background:#161110;color:#f3eae0;font:14px/1.5 system-ui;padding:18px}
+h1{margin:0;font-size:18px}p{margin:10px 0;color:#cdbeb3}
+select,button{width:100%;padding:9px 10px;background:#281f1b;color:inherit;border:1px solid #483a33;border-radius:8px;margin-top:6px;font:inherit}
+button{cursor:pointer}button:hover{border-color:#d3a355}
+#send{background:#993343;border-color:#ac3e50;font-weight:600}#auto{font-size:13px}
+small{color:#bbaba0;display:block;margin-top:12px}
+</style>
+<h1>Perde · Video bulucu</h1>
+<p id="status" role="status">Açık sekmede video aranıyor…</p>
+<select aria-label="Kaynak" id="source" hidden></select>
+<select aria-label="Oda" id="room" hidden></select>
+<button id="send" hidden>Perde’ye aktar</button>
+<button id="retry">Tekrar ara</button>
+<button id="auto" hidden></button>
+<small>Aktar düğmesi bağlantıyı yalnızca Perde’deki kutuya yazar. Odayla paylaşmak için Perde’de Yükle veya Listeye ekle düğmesini kullan.</small>
+<script src="media-links.js"></script>
+<script src="popup.js"></script>
+</html>

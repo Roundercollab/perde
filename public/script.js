@@ -743,20 +743,21 @@ function renderPlaylist(items = playlistItems) {
   }
 }
 
-function episodeHelper(url, signal) {
+function browserSources(url, signal, episode) {
+  const eventName = episode ? "perde-episode" : "perde-video";
   let installed = false;
   const ready = () => { installed = true; };
-  document.addEventListener("perde-episode-ready", ready);
-  document.dispatchEvent(new Event("perde-episode-check"));
-  document.removeEventListener("perde-episode-ready", ready);
+  document.addEventListener(eventName + "-ready", ready);
+  document.dispatchEvent(new Event(eventName + "-check"));
+  document.removeEventListener(eventName + "-ready", ready);
   if (!installed) return;
   return new Promise(resolve => {
-    const timeout = setTimeout(cancel, 30000);
+    const timeout = setTimeout(cancel, episode ? 30000 : 9000);
     function cancel() { finish([]); }
     function finish(sources) {
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
-      document.removeEventListener("perde-episode-result", receive);
+      document.removeEventListener(eventName + "-result", receive);
       resolve(sources);
     }
     function receive(event) {
@@ -766,8 +767,8 @@ function episodeHelper(url, signal) {
       } catch {}
     }
     signal.addEventListener("abort", cancel, {once: true});
-    document.addEventListener("perde-episode-result", receive);
-    document.dispatchEvent(new CustomEvent("perde-episode", {detail: url}));
+    document.addEventListener(eventName + "-result", receive);
+    document.dispatchEvent(new CustomEvent(eventName, {detail: url}));
   });
 }
 
@@ -782,11 +783,13 @@ function pageNotFound(url, install) {
   if (!shareTab.hidden) mediaStatus.append(" ve Sekme paylaş ile izle.");
   if (install) {
     const link = document.createElement("a");
-    link.href = "/animecix.html";
+    link.href = "/video-yardimcisi.html";
     link.target = "_blank";
     link.rel = "noopener";
-    link.textContent = "Chrome için AnimeciX yardımcısını kur";
+    link.textContent = "Chrome’da video bul";
     mediaStatus.append(" ", link);
+  } else {
+    mediaStatus.append(" Video sekmesinde Perde uzantısını açıp tekrar ara.");
   }
 }
 
@@ -804,8 +807,8 @@ async function resolveInput(signal) {
   }
 
   const episode = /^https:\/\/(?:www\.)?animecix\.tv\/titles\/\d+\/[\w-]+\/season\/\d+\/episode\/\d+\/?(?:[?#].*)?$/i.test(source.url);
-  const helper = episode && episodeHelper(source.url, signal);
-  showMediaStatus(helper ? "Bölüm tarayıcıda aranıyor…" : "Sayfadaki video aranıyor…");
+  const helper = browserSources(source.url, signal, episode);
+  showMediaStatus(episode && helper ? "Bölüm tarayıcıda aranıyor…" : "Sayfadaki video aranıyor…");
   let htmlPage = false;
   let choices = [];
   try {
@@ -815,7 +818,7 @@ async function resolveInput(signal) {
       choices = found.slice(0, 16).flatMap(value => {
         try {
           const candidate = identifySource(value);
-          if (candidate.url.startsWith("https://") && /\.(mp4|webm|m3u8|mpd)$/i.test(new URL(candidate.url).pathname)) return [candidate.url];
+          if (candidate.url.startsWith("https://") && (candidate.tag !== "video" || /\.(mp4|webm|m4v|ogv|ogg|mov)$/i.test(new URL(candidate.url).pathname))) return [candidate.url];
         } catch {}
         return [];
       });
@@ -833,7 +836,7 @@ async function resolveInput(signal) {
   } catch {}
   if (signal.aborted) return;
   if (!choices.length && (htmlPage || episode)) {
-    pageNotFound(source.url, episode && !helper);
+    pageNotFound(source.url, !helper);
     return;
   }
   // If inspection was inconclusive, keep supporting extensionless direct links.

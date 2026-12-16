@@ -55,9 +55,43 @@ async function findPlayer(path) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (busy || sender.origin !== "https://perdebenim.onrender.com" || sender.frameId !== 0) return;
+  if (message.kind || busy || sender.origin !== "https://perdebenim.onrender.com" || sender.frameId !== 0) return;
   const match = /^https:\/\/(?:www\.)?animecix\.tv(\/titles\/\d{1,10}\/[\w-]{1,180}\/season\/\d{1,5}\/episode\/\d{1,7})\/?(?:[?#].*)?$/i.exec(message.url);
   if (!match) return;
   findPlayer(match[1]).then(sources => reply(sources || []), () => reply([]));
+  return true;
+});
+
+importScripts("media-links.js");
+
+// A page lookup is user-initiated, origin-scoped and independent of any signed-in tab.
+async function readPublicPlayer(input) {
+  const page = new URL(input);
+  if (page.protocol !== "https:" || page.username || page.password || page.port ||
+      page.href.length > 2000 || !page.hostname.includes(".") || /(?:\.local|\.internal|\.localhost|\.\d+)$/i.test(page.hostname) ||
+      page.hostname === "perdebenim.onrender.com") return [];
+  if (!await chrome.permissions.contains({origins:[page.origin + "/*"]})) return [];
+  const response = await fetch(page, {
+    credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(8000)
+  });
+  const mime = response.headers.get("content-type") || "";
+  if (!response.ok || !/text\/html|application\/(?:json|xhtml\+xml)/i.test(mime)) return [];
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (text.length < 1500000) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, {stream:true});
+    }
+  } finally { await reader.cancel(); }
+  return videoLinks(text, page).filter(url => url.startsWith("https://")).slice(0,16);
+}
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message.kind !== "find-video" || sender.origin !== "https://perdebenim.onrender.com" || sender.frameId !== 0) return;
+  readPublicPlayer(message.url).then(reply, () => reply([]));
   return true;
 });
