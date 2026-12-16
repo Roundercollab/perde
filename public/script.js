@@ -751,18 +751,18 @@ function episodeHelper(url, signal) {
   document.removeEventListener("perde-episode-ready", ready);
   if (!installed) return;
   return new Promise(resolve => {
-    const timeout = setTimeout(cancel, 23000);
-    function cancel() { finish(""); }
-    function finish(id) {
+    const timeout = setTimeout(cancel, 30000);
+    function cancel() { finish([]); }
+    function finish(sources) {
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
       document.removeEventListener("perde-episode-result", receive);
-      resolve(id);
+      resolve(sources);
     }
     function receive(event) {
       try {
         const data = JSON.parse(event.detail);
-        if (data.url === url) finish(/^https:\/\/tau-video\.xyz\/embed\/([a-f0-9]{24})$/i.exec(data.player)?.[1] || "");
+        if (data.url === url && Array.isArray(data.sources)) finish(data.sources);
       } catch {}
     }
     signal.addEventListener("abort", cancel, {once: true});
@@ -809,10 +809,19 @@ async function resolveInput(signal) {
   let htmlPage = false;
   let choices = [];
   try {
-    const id = helper && await helper;
+    const found = helper && await helper;
     if (signal.aborted) return;
+    if (found?.length) {
+      choices = found.slice(0, 16).flatMap(value => {
+        try {
+          const candidate = identifySource(value);
+          if (candidate.url.startsWith("https://") && /\.(mp4|webm|m3u8|mpd)$/i.test(new URL(candidate.url).pathname)) return [candidate.url];
+        } catch {}
+        return [];
+      });
+      if (choices.length) return {url: choices[0], choices};
+    }
     const query = new URLSearchParams({url: source.url});
-    if (id) query.set("player", id);
     const response = await fetch("/api/video-page?" + query, {signal});
     if (response.ok) {
       const data = await response.json();
@@ -860,7 +869,7 @@ addToList.onclick = async () => {
   const timeout = setTimeout(() => {
     lookup.abort();
     showMediaStatus("Video araması zaman aşımına uğradı. Tekrar dene.");
-  }, 35000);
+  }, 41000);
   addToList.disabled = true;
   try {
     const result = await resolveInput(lookup.signal);

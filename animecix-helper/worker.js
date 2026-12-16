@@ -1,3 +1,5 @@
+importScripts("episode.js");
+
 // Runs only in the temporary tab created below. Read the public embed shown
 // by the normal player, never the site's account data, cookies or API tokens.
 function playerInPage(path, open) {
@@ -31,7 +33,15 @@ async function findPlayer(path) {
         target: {tabId: tab.id}, func: playerInPage, args: [path, open]
       }).catch(() => []);
       if (result?.result === "opening") open = false;
-      else if (/^[a-f0-9]{24}$/i.test(result?.result)) return "https://tau-video.xyz/embed/" + result.result;
+      else if (/^[a-f0-9]{24}$/i.test(result?.result)) {
+        const info = episodeInfo(new URL(path, "https://animecix.tv"));
+        const api = tauInfo(new URL("/embed/" + result.result, "https://tau-video.xyz"));
+        const response = await fetch(api, {
+          credentials: "omit", redirect: "error", signal: AbortSignal.timeout(7000)
+        });
+        if (!response.ok) return [];
+        return tauSources(await response.json(), info);
+      }
     }
   } finally {
     busy = false;
@@ -48,6 +58,6 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (busy || sender.origin !== "https://perdebenim.onrender.com" || sender.frameId !== 0) return;
   const match = /^https:\/\/(?:www\.)?animecix\.tv(\/titles\/\d{1,10}\/[\w-]{1,180}\/season\/\d{1,5}\/episode\/\d{1,7})\/?(?:[?#].*)?$/i.exec(message.url);
   if (!match) return;
-  findPlayer(match[1]).then(player => reply(player || ""), () => reply(""));
+  findPlayer(match[1]).then(sources => reply(sources || []), () => reply([]));
   return true;
 });

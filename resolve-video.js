@@ -1,4 +1,4 @@
-const {episodeInfo, tauInfo, episodePlayer, tauSources} = require("./episode");
+const {episodeInfo, tauInfo, episodePlayer, tauSources} = require("./animecix-helper/episode");
 const dns = require("node:dns").promises;
 const http = require("node:http");
 const https = require("node:https");
@@ -158,9 +158,6 @@ function mediaInHtml(html, page, frames = [], discovery) {
   return [...new Set([...primary, ...other])].slice(0, 16);
 }
 
-// Cache only the public player ID, never a signed media URL or a user's page URL.
-// Recheck the provider's series, season and episode on every lookup.
-const players = new Map();
 let pending = 0;
 async function resolveVideo(req, res) {
   if (pending >= 8) return res.sendStatus(429);
@@ -177,22 +174,8 @@ async function resolveVideo(req, res) {
       if (page.json) return JSON.parse(page.json);
     }
     async function episodeSources(info) {
-      const key = [info.titleId, info.seasonNumber, info.episodeNumber].join("/");
-      const hint = req.query.player;
-      const fromTab = typeof hint === "string" && /^[a-f0-9]{24}$/i.test(hint);
-      let id = fromTab ? hint : players.get(key);
-      if (!id) {
-        const player = episodePlayer(await catalog(info.api), info);
-        id = player?.pathname.split("/")[2];
-      }
-      if (!id) return [];
-      const api = new URL("/api/video/" + id, "https://tau-video.xyz");
-      const sources = tauSources(await catalog(api), info);
-      if (sources.length) {
-        if (players.size >= 256) players.delete(players.keys().next().value);
-        players.set(key, id);
-      } else if (players.get(key) === id) players.delete(key);
-      return sources;
+      const player = episodePlayer(await catalog(info.api), info);
+      return player ? tauSources(await catalog(tauInfo(player)), info) : [];
     }
     async function discover(url, depth) {
       while (seen.size < 6 && !signal.aborted && !seen.has(url.href)) {

@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Perde · AnimeciX bölüm yardımcısı",
-  "description": "Perde’ye yapıştırdığın AnimeciX bölümünü geçici bir sekmede açar ve sayfanın gösterdiği Tau oynatıcı bağlantısını Perde’ye iletir.",
-  "version": "1.0.0",
+  "description": "Perde’ye yapıştırdığın AnimeciX bölümünü geçici bir sekmede açar ve doğrulanan video bağlantılarını Perde’ye iletir.",
+  "version": "1.0.1",
   "permissions": ["scripting"],
-  "host_permissions": ["https://animecix.tv/*"],
+  "host_permissions": ["https://animecix.tv/*", "https://tau-video.xyz/*"],
   "background": {"service_worker": "worker.js"},
   "content_scripts": [{
     "matches": ["https://perdebenim.onrender.com/*"],

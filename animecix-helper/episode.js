@@ -49,4 +49,4 @@ function tauSources(data, info) {
   return [...sources].slice(0, 16);
 }
 
-module.exports = {episodeInfo, tauInfo, episodePlayer, tauSources};
+if (typeof module !== "undefined") module.exports = {episodeInfo, tauInfo, episodePlayer, tauSources};

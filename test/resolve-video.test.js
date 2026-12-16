@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {mediaInHtml, resolveVideo} = require("../resolve-video");
-const {episodeInfo, episodePlayer, tauSources, tauInfo} = require("../episode");
+const {episodeInfo, episodePlayer, tauSources, tauInfo} = require("../animecix-helper/episode");
 const page = new URL("https://example.org/series/s1/e7");
 
 test("real video and player configuration take precedence over incidental links", () => {

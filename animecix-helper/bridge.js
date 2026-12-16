@@ -7,10 +7,10 @@ document.addEventListener("perde-episode", async event => {
     url = new URL(/^https?:/i.test(input) ? input : "https://" + input);
     if (url.href !== event.detail) return;
   } catch { return; }
-  let player = "";
-  try { player = await chrome.runtime.sendMessage({url: url.href}) || ""; } catch {}
+  let sources = [];
+  try { sources = await chrome.runtime.sendMessage({url: url.href}) || []; } catch {}
   document.dispatchEvent(new CustomEvent("perde-episode-result", {
-    detail: JSON.stringify({url: url.href, player})
+    detail: JSON.stringify({url: url.href, sources})
   }));
 });
 document.addEventListener("perde-episode-check", () => {
