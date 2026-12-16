@@ -1,3 +1,4 @@
+const {episodeInfo, tauInfo, episodePlayer, tauSources} = require("./episode");
 const dns = require("node:dns").promises;
 const http = require("node:http");
 const https = require("node:https");
@@ -6,7 +7,7 @@ const { Parser } = require("htmlparser2");
 
 // Inspect public pages only. Pin each connection to the address we checked,
 // including after redirects. Never forward browser cookies or credentials.
-async function readPage(url, signal) {
+async function readPage(url, signal, json = false) {
   if (!["http:", "https:"].includes(url.protocol) || url.port || url.username || url.password) throw Error();
   const { address } = await dns.lookup(url.hostname, { family: 4 });
   if (ipaddr.parse(address).range() !== "unicast" || address === "168.63.129.16") throw Error();
@@ -15,14 +16,14 @@ async function readPage(url, signal) {
     const req = transport.get(url, {
       signal, agent: false, family: 4, autoSelectFamily: false,
       lookup: (_host, _options, done) => done(null, address, 4),
-      headers: { Accept: "text/html,video/*;q=0.8,*/*;q=0.5", "Accept-Encoding": "identity" }
+      headers: { Accept: json ? "application/json" : "text/html,video/*;q=0.8,*/*;q=0.5", "Accept-Encoding": "identity" }
     }, res => {
       const type = (res.headers["content-type"] || "").toLowerCase();
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         try { resolve({ redirect: new URL(res.headers.location, url) }); }
         catch (error) { reject(error); }
         res.destroy();
-      } else if (res.statusCode === 200 && type.includes("html")) {
+      } else if (res.statusCode === 200 && (json ? type.includes("application/json") : type.includes("html"))) {
         const chunks = [];
         let size = 0;
         res.on("data", chunk => {
@@ -30,7 +31,7 @@ async function readPage(url, signal) {
           if (size > 1500000) { reject(Error()); res.destroy(); }
           else chunks.push(chunk);
         });
-        res.on("end", () => resolve({ html: Buffer.concat(chunks).toString("utf8") }));
+        res.on("end", () => resolve({ [json ? "json" : "html"]: Buffer.concat(chunks).toString("utf8") }));
         res.on("error", reject);
       } else if (res.statusCode === 200 && /^(text\/plain|application\/octet-stream)/.test(type)) {
         // Inspect a bounded prefix; signed manifest URLs often lack an extension.
@@ -58,73 +59,143 @@ async function readPage(url, signal) {
   });
 }
 
-function mediaInHtml(html, page, frames = []) {
-  const urls = [];
+const mediaPath = /\.(?:mp4|m3u8|mpd|webm|ogv|ogg|mov|m4v)(?:[?#]|$)|\/hls\/[^?#]*\/(?:master|playlist|index)\.txt(?:[?#]|$)/i;
+const knownPlayer = /^(?:(?:www\.)?youtube(?:-nocookie)?\.com\/embed\/|player\.vimeo\.com\/video\/)/i;
+
+function mediaInHtml(html, page, frames = [], discovery) {
+  const primary = new Set(), other = new Set();
   let base = page;
   let videoDepth = 0;
   let json = null;
-  function add(value, embed = false) {
-    if (typeof value !== "string" || !value.trim()) return;
+  function parse(value) {
+    if (typeof value !== "string" || !value.trim() || value.length > 2000 || value.trim().startsWith("#")) return;
     try {
       const url = new URL(value, base);
-      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.href.length > 2000) return;
-      if (embed && !/^(?:(?:www\.)?youtube(?:-nocookie)?\.com\/embed\/|player\.vimeo\.com\/video\/)/i.test(url.host + url.pathname)) return;
-      urls.push(url.href);
+      if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password &&
+          url.href.length <= 2000 && url.href !== page.href) return url;
     } catch {}
   }
-  function structured(value, depth = 0) {
-    if (!value || typeof value !== "object" || depth > 20) return;
+  function add(value, type = "", group = primary) {
+    const url = parse(value);
+    if (!url || group.size >= 32) return;
+    if (/mpegurl|^hls$/i.test(type) && !/\.m3u8$/i.test(url.pathname)) url.hash = "perde-hls";
+    if (/dash\+xml|^dash$/i.test(type) && !/\.mpd$/i.test(url.pathname)) url.hash = "perde-dash";
+    if (url.href.length <= 2000) group.add(url.href);
+  }
+  function frame(value) {
+    const url = parse(value);
+    if (!url) return;
+    if (knownPlayer.test(url.host + url.pathname) || mediaPath.test(url.pathname)) return add(url.href);
+    if (frames.length < 4 && !frames.some(item => item.href === url.href)) frames.push(url);
+  }
+  function metadata(value, depth = 0) {
+    if (!value || typeof value !== "object" || depth > 18) return;
     if ([value["@type"]].flat().includes("VideoObject")) {
-      add(value.contentUrl);
-      add(value.embedUrl, true);
+      add(value.contentUrl, value.encodingFormat);
+      frame(value.embedUrl);
     }
-    for (const child of Object.values(value)) structured(child, depth + 1);
+    if (Array.isArray(value.sources)) {
+      for (const item of value.sources.slice(0, 16)) {
+        const src = typeof item === "string" ? item : item?.src || item?.file || item?.url;
+        if (typeof src === "string" && (mediaPath.test(src) || /^(video\/|application\/(?:x-mpegurl|vnd\.apple\.mpegurl|dash\+xml)|hls$|dash$)/i.test(item.type))) add(src, item.type);
+      }
+    }
+    for (const child of Object.values(value)) metadata(child, depth + 1);
   }
   const parser = new Parser({
     onopentag(tag, a) {
       if (tag === "base" && a.href && base === page) { try { base = new URL(a.href, page); } catch {} }
-      if (tag === "video") { videoDepth++; add(a.src || a["data-src"]); }
+      if (tag === "video") videoDepth++;
+      if (tag === "video" || (tag === "source" && videoDepth)) {
+        add(a["data-src"], a.type);
+        add(a.src, a.type);
+      }
       if (tag === "a" || tag === "link") {
-        if (/\.(?:mp4|m3u8|mpd|webm|ogv|ogg|mov|m4v)(?:[?#]|$)/i.test(a.href || "")) add(a.href);
+        if (a.as === "video" || a.itemprop === "contentUrl") add(a.href, a.type);
+        else if (mediaPath.test(a.href || "")) add(a.href, a.type, other);
       }
-      if (tag === "source" && videoDepth) add(a.src || a["data-src"]);
-      if (tag === "iframe" && (a.src || a["data-src"])) {
-        const src = a["data-src"] || a.src;
-        add(src, true);
-        try {
-          const frame = new URL(src, base);
-          if (frames.length < 2 && ["https:", "http:"].includes(frame.protocol) && frame.href !== page.href) frames.push(frame);
-        } catch {}
+      for (const key of ["data-video-src", "data-video-url", "data-file", "data-video"]) {
+        if (mediaPath.test(a[key] || "")) add(a[key]);
       }
-      if (tag === "meta" && /^(og:video(:url|:secure_url)?|twitter:player:stream)$/.test(a.property || a.name)) add(a.content);
-      if (tag === "script" && a.type === "application/ld+json") json = "";
+      for (const format of ["hls", "dash"]) {
+        const hint = a["data-" + format];
+        if (hint && !/^(true|false|0|1)$/i.test(hint)) add(hint, format);
+      }
+      if (a["data-setup"]) {
+        try { metadata(JSON.parse(a["data-setup"])); } catch {}
+      }
+      if (tag === "iframe") frame(a["data-src"] || a["data-lazy-src"] || a.src);
+      if (tag === "meta") {
+        const key = a.property || a.name || a.itemprop || "";
+        if (/^(twitter:player:stream|contentUrl)$/i.test(key)) add(a.content);
+        if (/^(twitter:player|embedUrl)$/i.test(key)) frame(a.content);
+        if (/^og:video(:url|:secure_url)?$/i.test(key)) {
+          if (mediaPath.test(a.content || "")) add(a.content);
+          else { frame(a.content); add(a.content, "", other); }
+        }
+      }
+      if (tag === "script" && /^application\/(?:ld\+)?json\b/i.test(a.type)) json = "";
     },
     ontext(text) { if (json !== null) json += text; },
     onclosetag(tag) {
       if (tag === "video") videoDepth = Math.max(0, videoDepth - 1);
       if (tag === "script" && json !== null) {
-        try { structured(JSON.parse(json)); } catch {}
+        try { metadata(JSON.parse(json)); } catch {}
         json = null;
       }
     }
   });
   parser.end(html);
-  // Some players put their public media URLs in JSON or inline configuration.
-  const decoded = html.replace(/\\\//g, "/").replace(/&amp;/gi, "&");
-  for (const match of decoded.matchAll(/["']([^"'<>\s]{1,1900}\.(?:mp4|m3u8|mpd|webm|ogv|ogg|mov|m4v)(?:[?#][^"'<>\s]{0,1900})?)["']/gi)) add(match[1]);
-  return [...new Set(urls)].filter(url => url !== page.href).slice(0, 16);
+  // Read literal player configuration only. Never execute code from a page.
+  const decoded = html.replace(/\\\//g, "/").replace(/\\u(002[fF]|003[aAdDfF]|0026)/g,
+    (_, hex) => String.fromCharCode(parseInt(hex, 16))).replace(/&amp;/gi, "&");
+  for (const match of decoded.matchAll(/(?:\bloadSource\s*\(|\b(?:hlsUrl|manifestUrl|file|videoUrl)["']?\s*:\s*)\s*["']([^"'<>\s]{1,2000})["']/gi)) {
+    if (mediaPath.test(match[1])) add(match[1]);
+  }
+  for (const match of decoded.matchAll(/["']([^"'<>\s]{1,1900}\.(?:mp4|m3u8|mpd|webm|ogv|ogg|mov|m4v)(?:[?#][^"'<>\s]{0,1900})?)["']/gi)) add(match[1], "", other);
+  // A video element or explicit player config wins over unrelated frames.
+  if (primary.size && discovery) discovery.primary = true;
+  return [...new Set([...primary, ...other])].slice(0, 16);
 }
 
+// Cache only the public player ID, never a signed media URL or a user's page URL.
+// Recheck the provider's series, season and episode on every lookup.
+const players = new Map();
 let pending = 0;
 async function resolveVideo(req, res) {
   if (pending >= 8) return res.sendStatus(429);
   pending++;
-  const signal = AbortSignal.timeout(6500);
+  const signal = AbortSignal.timeout(9000);
   try {
     if (typeof req.query.url !== "string" || req.query.url.length > 2000) throw Error();
     const seen = new Set();
-    async function discover(url, inspectFrames) {
-      while (seen.size < 6 && !seen.has(url.href)) {
+    let htmlPage = false;
+    async function catalog(api) {
+      if (signal.aborted || seen.size >= 6 || seen.has(api.href)) return;
+      seen.add(api.href);
+      const page = await readPage(api, signal, true);
+      if (page.json) return JSON.parse(page.json);
+    }
+    async function episodeSources(info) {
+      const key = [info.titleId, info.seasonNumber, info.episodeNumber].join("/");
+      const hint = req.query.player;
+      const fromTab = typeof hint === "string" && /^[a-f0-9]{24}$/i.test(hint);
+      let id = fromTab ? hint : players.get(key);
+      if (!id) {
+        const player = episodePlayer(await catalog(info.api), info);
+        id = player?.pathname.split("/")[2];
+      }
+      if (!id) return [];
+      const api = new URL("/api/video/" + id, "https://tau-video.xyz");
+      const sources = tauSources(await catalog(api), info);
+      if (sources.length) {
+        if (players.size >= 256) players.delete(players.keys().next().value);
+        players.set(key, id);
+      } else if (players.get(key) === id) players.delete(key);
+      return sources;
+    }
+    async function discover(url, depth) {
+      while (seen.size < 6 && !signal.aborted && !seen.has(url.href)) {
         seen.add(url.href);
         const page = await readPage(url, signal);
         if (page.redirect) { url = page.redirect; continue; }
@@ -133,19 +204,43 @@ async function resolveVideo(req, res) {
           if (page.hls && !/\.m3u8$/i.test(url.pathname)) url.hash = "perde-hls";
           return [url.href];
         }
+        if (page.html == null) return [];
+        if (!depth) htmlPage = true;
+        const info = episodeInfo(url);
+        if (info) return episodeSources(info);
+        const api = tauInfo(url);
+        if (api) return tauSources(await catalog(api));
         const frames = [];
-        const sources = mediaInHtml(page.html || "", url, frames);
-        if (inspectFrames && !sources.length) {
+        const discovery = {};
+        const sources = mediaInHtml(page.html, url, frames, discovery);
+        if (depth < 2 && frames.length && !discovery.primary) {
+          // Prefer actual video elements over an unrelated link to a clip.
           for (const frame of frames) {
-            try { sources.push(...await discover(frame, false)); } catch {}
-            if (sources.length || signal.aborted) break;
+            if (sources.length && !tauInfo(frame) && !/\/(?:embed|player|watch)(?:[./]|$)/i.test(frame.pathname)) continue;
+            try {
+              const embedded = await discover(frame, depth + 1);
+              if (embedded.length) return [...new Set([...embedded, ...sources])].slice(0, 16);
+            } catch { /* A blocked frame must not discard sources from the parent page. */ }
           }
         }
         return sources;
       }
       return [];
     }
-    return res.json({sources: await discover(new URL(req.query.url), true)});
+    let sources;
+    try {
+      const url = new URL(req.query.url);
+      const info = episodeInfo(url);
+      if (info && url.protocol === "https:" && !url.username && !url.password && !url.port) {
+        htmlPage = true;
+        sources = await episodeSources(info);
+      } else sources = await discover(url, 0);
+    }
+    catch (error) {
+      if (!htmlPage) throw error;
+      sources = [];
+    }
+    return res.json({sources, htmlPage});
   } catch {
     return res.status(422).json({ sources: [] });
   } finally { pending--; }

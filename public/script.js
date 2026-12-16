@@ -99,7 +99,7 @@ function leaveRoom() {
   cameraRequest = null;
   setPresenter(null);
   deviceSelect.disabled = qualitySelect.disabled = cameraBtn.disabled = false;
-  pageLookup?.abort();
+  cancelLookup();
   showCameraStatus("");
   disableCamera();
   disableMic();
@@ -743,8 +743,54 @@ function renderPlaylist(items = playlistItems) {
   }
 }
 
+function episodeHelper(url, signal) {
+  let installed = false;
+  const ready = () => { installed = true; };
+  document.addEventListener("perde-episode-ready", ready);
+  document.dispatchEvent(new Event("perde-episode-check"));
+  document.removeEventListener("perde-episode-ready", ready);
+  if (!installed) return;
+  return new Promise(resolve => {
+    const timeout = setTimeout(cancel, 23000);
+    function cancel() { finish(""); }
+    function finish(id) {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+      document.removeEventListener("perde-episode-result", receive);
+      resolve(id);
+    }
+    function receive(event) {
+      try {
+        const data = JSON.parse(event.detail);
+        if (data.url === url) finish(/^https:\/\/tau-video\.xyz\/embed\/([a-f0-9]{24})$/i.exec(data.player)?.[1] || "");
+      } catch {}
+    }
+    signal.addEventListener("abort", cancel, {once: true});
+    document.addEventListener("perde-episode-result", receive);
+    document.dispatchEvent(new CustomEvent("perde-episode", {detail: url}));
+  });
+}
+
+function pageNotFound(url, install) {
+  showMediaStatus("Sayfada doğrudan oynatılabilen bir video bulunamadı. ");
+  const open = document.createElement("a");
+  open.href = url;
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  open.textContent = "Sayfayı aç";
+  mediaStatus.append(open);
+  if (!shareTab.hidden) mediaStatus.append(" ve Sekme paylaş ile izle.");
+  if (install) {
+    const link = document.createElement("a");
+    link.href = "/animecix.html";
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Chrome için AnimeciX yardımcısını kur";
+    mediaStatus.append(" ", link);
+  }
+}
+
 async function resolveInput(signal) {
-  let choices = [];
   const url = videoUrlInput.value.trim();
   if (!url) return;
   let source;
@@ -752,28 +798,55 @@ async function resolveInput(signal) {
     showMediaStatus("Geçerli bir video bağlantısı gir.");
     return;
   }
-  if (source.tag === "video" && !/\.(mp4|m4v|webm|ogv|ogg|mov)$/i.test(new URL(source.url).pathname)) {
-
-    showMediaStatus("Sayfadaki video aranıyor…");
-    try {
-      const response = await fetch("/api/video-page?url=" + encodeURIComponent(source.url), { signal });
-      if (response.ok) {
-        const { sources } = await response.json();
-        choices = sources.flatMap(value => {
-          try { return [identifySource(value).url]; } catch { return []; }
-        });
-      }
-    } catch {}
-    if (signal.aborted) return;
+  // Keep direct links and provider-specific players on their existing fast path.
+  if (source.tag !== "video" || /\.(mp4|m4v|webm|ogv|ogg|mov)$/i.test(new URL(source.url).pathname)) {
+    return {url: source.url, choices: []};
   }
+
+  const episode = /^https:\/\/(?:www\.)?animecix\.tv\/titles\/\d+\/[\w-]+\/season\/\d+\/episode\/\d+\/?(?:[?#].*)?$/i.test(source.url);
+  const helper = episode && episodeHelper(source.url, signal);
+  showMediaStatus(helper ? "Bölüm tarayıcıda aranıyor…" : "Sayfadaki video aranıyor…");
+  let htmlPage = false;
+  let choices = [];
+  try {
+    const id = helper && await helper;
+    if (signal.aborted) return;
+    const query = new URLSearchParams({url: source.url});
+    if (id) query.set("player", id);
+    const response = await fetch("/api/video-page?" + query, {signal});
+    if (response.ok) {
+      const data = await response.json();
+      htmlPage = data.htmlPage;
+      choices = [...new Set(data.sources.flatMap(value => {
+        try { return [identifySource(value).url]; } catch { return []; }
+      }))];
+    }
+  } catch {}
+  if (signal.aborted) return;
+  if (!choices.length && (htmlPage || episode)) {
+    pageNotFound(source.url, episode && !helper);
+    return;
+  }
+  // If inspection was inconclusive, keep supporting extensionless direct links.
   return {url: choices[0] || source.url, choices};
 }
 
-loadVideoBtn.addEventListener("click", async () => {
+let queueLookup;
+function cancelLookup() {
   pageLookup?.abort();
-  pageLookup = new AbortController();
-  const result = await resolveInput(pageLookup.signal);
-  if (!result) return;
+  queueLookup?.abort();
+}
+videoUrlInput.addEventListener("input", () => {
+  cancelLookup();
+  if (mediaStatus.textContent.includes("aranıyor…")) showMediaStatus("");
+});
+
+loadVideoBtn.addEventListener("click", async () => {
+  cancelLookup();
+  const lookup = pageLookup = new AbortController();
+  const result = await resolveInput(lookup.signal);
+  if (pageLookup === lookup) pageLookup = null;
+  if (!result || lookup.signal.aborted) return;
   sourceChoices = result.choices;
   publishSource(result.url);
 });
@@ -782,15 +855,25 @@ const addToList = document.getElementById("queue-add");
 addToList.onclick = async () => {
   const socket = ws;
   const input = videoUrlInput.value;
+  cancelLookup();
+  const lookup = queueLookup = new AbortController();
+  const timeout = setTimeout(() => {
+    lookup.abort();
+    showMediaStatus("Video araması zaman aşımına uğradı. Tekrar dene.");
+  }, 35000);
   addToList.disabled = true;
   try {
-    const result = await resolveInput(AbortSignal.timeout(9000));
-    if (!result || socket !== ws || ws?.readyState !== WebSocket.OPEN) return;
+    const result = await resolveInput(lookup.signal);
+    if (!result || lookup.signal.aborted || socket !== ws || ws?.readyState !== WebSocket.OPEN) return;
     sendRoom({type: "playlist", action: "add", source: result.url});
     if (videoUrlInput.value === input) videoUrlInput.value = "";
     document.getElementById("playlist").open = true;
     showMediaStatus("");
-  } finally { addToList.disabled = false; }
+  } finally {
+    clearTimeout(timeout);
+    queueLookup = null;
+    addToList.disabled = false;
+  }
 };
 videoUrlInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") loadVideoBtn.click();
