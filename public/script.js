@@ -256,7 +256,8 @@ function connectSocket() {
     }
 
     if (data.type === "signal") {
-      handleSignal(data.from, data.data);
+      if (data.data?.voiceActive) noteVoiceActivity(data.from);
+      else handleSignal(data.from, data.data);
     }
   };
 }
@@ -1152,14 +1153,8 @@ function renderVoiceRoster() {
 }
 
 function togglePeerMute(id) {
-  const audioEl = remoteAudioEls.get(id);
-  if (mutedPeers.has(id)) {
-    mutedPeers.delete(id);
-    if (audioEl) audioEl.muted = false;
-  } else {
-    mutedPeers.add(id);
-    if (audioEl) audioEl.muted = true;
-  }
+  if (mutedPeers.has(id)) mutedPeers.delete(id);
+  else mutedPeers.add(id);
   updateVoiceOutput(id);
   renderVoiceRoster();
 }
@@ -1213,16 +1208,11 @@ function createPeerConnection(peerId, forceRelay = false, initiator = true) {
     audioEl.srcObject = new MediaStream([e.track]);
     updateVoiceOutput(peerId);
 
-    // Bazı tarayıcılar (özellikle Chrome) kullanıcı etkileşimi olmadan
-    // programatik olarak eklenen sesi otomatik oynatmayı engelleyebiliyor.
-    // Bu durumda sessizce başarısız olmasın, kullanıcıyı uyaralım ve bir
-    // sonraki tıklamada tekrar deneyelim.
-    const tryPlay = () => audioEl.play().catch(() => {
-      appendMessage({ system: true, text: "Tarayıcı sesi otomatik oynatmayı engelledi — sayfaya bir kez tıklayın." });
-      const retryOnce = () => { audioEl.play().catch(() => {}); document.removeEventListener("click", retryOnce); };
-      document.addEventListener("click", retryOnce, { once: true });
+    // A later click retries paused elements in unlockRoomAudio's click handler.
+    audioEl.play().catch(() => {
+      if (remoteAudioEls.get(peerId) !== audioEl || directMixers.has(peerId)) return;
+      appendMessage({ system: true, text: "Tarayıcı sesi otomatik oynatmayı engelledi. Sayfaya bir kez tıkla." });
     });
-    tryPlay();
   };
 
   pc.onconnectionstatechange = () => {
@@ -1971,6 +1961,7 @@ noiseOption.onchange = async () => {
         next.enabled = track.enabled;
         next.onended = disableMic;
         localStream = stream;
+        monitorMicrophone(next);
         disconnectCapture();
         replaceOutgoingTrack("audio", next);
         if (relayWanted) prepareMicRelay(true);
@@ -2014,6 +2005,7 @@ async function enableMic() {
 
   replaceOutgoingTrack("audio", localStream.getAudioTracks()[0]);
   localStream.getAudioTracks()[0].onended = disableMic;
+  monitorMicrophone(localStream.getAudioTracks()[0]);
   setMicState("on");
   sendRoom({type: "mic-state", active: true});
   for (const id of peerConnections.keys()) sendSignal(id, {});
@@ -2022,6 +2014,7 @@ async function enableMic() {
 }
 
 function disableMic() {
+  monitorMicrophone(null);
   noiseOption.disabled = !supportsNoise;
   prepareMicRelay(false);
   sendRoom({type: "mic-state", active: false});
